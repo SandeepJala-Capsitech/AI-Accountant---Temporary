@@ -150,8 +150,9 @@ class BusinessSettings(BaseModel):
                                                # already in the opening balances
     bank_account: str = BANK                   # the default bank: a receipt's, and a bank line's without its own
     bank_accounts: tuple[str, ...] = (BANK,)   # the client's bank accounts and cards, by code
-    # For each of them, by code, the account numbers its name holds: the runs of 6 digits or more ("NatWest current
-    # 40332209" holds 40332209). A name with none has no entry. A bank line naming one is money moving to that account.
+    # For each of them, by code, the account numbers its name holds: the runs of exactly 8 digits ("NatWest 504110
+    # 40332209" holds 40332209, not the sort code). A name with none has no entry. A bank line naming one is money
+    # moving to that account.
     bank_numbers: dict[str, tuple[str, ...]] = Field(default_factory=dict)
     # And their names, as the client calls them, by code: a payment to a card whose statement shows no repayment is a
     # transfer only when it names the card.

@@ -33,7 +33,8 @@ def settings_for(client: Client) -> BusinessSettings:
     of its last closed year. Its first current account is the default bank (its first account if it has none)."""
     codes = bank_codes(client)
     default = next((a.code for a in client.bank_accounts if a.kind == "current"), codes[0])
-    numbers = {a.code: tuple(re.findall(r"\d{6,}", a.name)) for a in client.bank_accounts}
+    # An account number is a run of exactly 8 digits (UK account numbers are): not the sort code too.
+    numbers = {a.code: tuple(re.findall(r"(?<!\d)\d{8}(?!\d)", a.name)) for a in client.bank_accounts}
     return BusinessSettings(business_name=client.name, vat_registered=client.vat_registered,
                             vat_from=client.vat_from if client.vat_registered else None,
                             business_type=client.business_type, bank_accounts=codes, bank_account=default,

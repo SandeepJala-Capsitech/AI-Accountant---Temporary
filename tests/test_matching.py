@@ -1359,11 +1359,81 @@ def test_a_line_a_person_coded_is_left_alone_though_it_names_an_account():
 
 
 def test_a_card_number_doesnt_name_an_account():
-    # Whole numbers only: the card's number 5569510000000000 doesn't name an account whose number is 556951.
-    settings = GREEN_COURIER.model_copy(update={"bank_numbers": {"1200": ("40332209",), "1201": ("556951",)}})
+    # Whole numbers only: the card's number 5569510000000000 doesn't name an account whose number is 55695100.
+    settings = GREEN_COURIER.model_copy(update={"bank_numbers": {"1200": ("40332209",), "1201": ("55695100",)}})
     pay = _line("1200", "out", "5000.00", dt.date(2023, 5, 20), "1240", "card", "NATWEST ONECARD 5569510000000000")
     [ready] = normalise_and_match([pay], settings)
     assert ready.account_code == "1240" and not [i for i in ready.issues if i.code == "named_account"]
+
+
+# ─── A transfer read as to or from the wrong one of the client's accounts ───────
+
+# Green Courier's two current accounts (1200, 1201) and its invoice-finance account (1202), each statement in.
+CURRENT_AND_FINANCE = HELPER_SETTINGS.model_copy(update={"bank_accounts": ("1200", "1201", "1202")})
+
+
+def _from_the_wrong_account(*others):
+    """Green Courier's current account (1200) paying its invoice-finance account (1202): the line in, on 1202, read as
+    from the other current account (1201), and the line out, on 1200, read as a loan; and a line of 1201's that has
+    nothing to do with it (money goes out of 1201, but not this)."""
+    return [_line("1202", "in", "159.68", dt.date(2023, 8, 4), "1201", "in", "THE GREEN COURIER FROM GR 73862185"),
+            _line("1200", "out", "159.68", dt.date(2023, 8, 4), "2300", "out", "THE GREEN COURIER"),
+            _line("1201", "out", "35.00", dt.date(2023, 8, 1), "7502", "x", "TROOLI LTD"), *others]
+
+
+def test_a_transfer_read_as_from_the_wrong_account_pairs_with_the_account_that_shows_it():
+    # Green Courier: 29 times, £17,895.19 in all, the line in was held in Suspense (1201's statement doesn't show it)
+    # and the current account's line out stayed on Loans; no account number on either line says where it went.
+    lines = _from_the_wrong_account()
+    ready = {tx.document_ref: tx for tx in normalise_and_match(lines, CURRENT_AND_FINANCE)}
+    assert (ready["in"].account_code, ready["out"].account_code) == ("1200", "1202")
+    assert ready["in"].recorded_by.ref == "out" and booked(ready["out"]) and not booked(ready["in"])
+    found = only_issue(ready["in"], "transfer")
+    assert (found.severity, found.message) == (
+        "info", "Recoded from Bank Current Account 2 to Bank Current Account: no Bank Current Account 2 statement shows "
+                "it, and Bank Current Account's shows the same amount moving the other way on 4 Aug 2023. The other "
+                "side of THE GREEN COURIER on 4 Aug 2023: booked once, from that line.")
+    found = only_issue(ready["out"], "transfer")
+    assert (found.severity, found.message) == (
+        "info", "Recoded from Loans to Bank Current Account 3: it moves money between the client's accounts, as the "
+                "Bank Current Account 3 statement shows on 4 Aug 2023.")
+    assert not [i for tx in ready.values() for i in tx.issues if i.code == "transfer_unmatched"]
+    tb = trial_balance(lines, CURRENT_AND_FINANCE)
+    assert (net(tb, "2300"), net(tb, "9998"), net(tb, "1201")) == (0, 0, Decimal("-35.00"))
+    assert (net(tb, "1200"), net(tb, "1202")) == (Decimal("-159.68"), Decimal("159.68"))
+
+
+def test_two_candidates_leave_the_line_held():
+    # Two lines on the current account could be the other side: nothing says which, so neither moves.
+    twin = _line("1200", "out", "159.68", dt.date(2023, 8, 4), "2300", "twin", "THE GREEN COURIER")
+    ready = {tx.document_ref: tx for tx in normalise_and_match(_from_the_wrong_account(twin), CURRENT_AND_FINANCE)}
+    assert ready["in"].account_code == "9998" and only_issue(ready["in"], "transfer_unmatched").severity == "warning"
+    assert (ready["out"].account_code, ready["twin"].account_code) == ("2300", "2300")
+    assert not [i for tx in ready.values() for i in tx.issues if i.code == "transfer"]
+
+
+def test_a_person_coded_other_side_stays():
+    into, out, other = _from_the_wrong_account()
+    lines = [into, out.model_copy(update={"account_chosen": True}), other]
+    ready = {tx.document_ref: tx for tx in normalise_and_match(lines, CURRENT_AND_FINANCE)}
+    assert (ready["out"].account_code, ready["in"].account_code) == ("2300", "9998")
+    assert only_issue(ready["in"], "transfer_unmatched").severity == "warning"
+
+
+def test_a_transfer_from_an_account_whose_statements_arent_in_isnt_moved_to_another():
+    # Nothing says the money didn't come from 1201 (W10): the line stays as read, and so does the current account's.
+    into, out, _ = _from_the_wrong_account()
+    ready = {tx.document_ref: tx for tx in normalise_and_match([into, out], CURRENT_AND_FINANCE)}
+    assert (ready["in"].account_code, ready["out"].account_code) == ("1201", "2300")
+
+
+def test_a_line_naming_its_accounts_number_isnt_moved_to_another():
+    # The number is the money's own record of where it went (W16), whatever another statement shows.
+    settings = CURRENT_AND_FINANCE.model_copy(update={"bank_numbers": {"1201": ("47456272",)}})
+    into, out, other = _from_the_wrong_account()
+    into = into.model_copy(update={"description": "THE GREEN COURIER FROM 47456272"})
+    ready = {tx.document_ref: tx for tx in normalise_and_match([into, out, other], settings)}
+    assert (ready["in"].account_code, ready["out"].account_code) == ("9998", "2300")
 
 
 # ─── Rows a decision left out of the books ─────────────────────────────────────

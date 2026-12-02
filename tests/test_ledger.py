@@ -431,6 +431,15 @@ def test_a_clients_settings_hold_the_account_numbers_its_accounts_names_hold():
     assert ledger.settings_for(client).bank_numbers == {"1200": ("40332209",), "1210": ("16600193",)}
 
 
+def test_an_account_number_is_eight_digits_not_the_sort_code():
+    # UK account numbers are 8 digits: the sort code a name holds (504110) names no account.
+    accounts = [BankAccount(code="1200", name="NatWest 504110 40332209", kind="current"),
+                BankAccount(code="1201", name="Tide 040605 123456789", kind="current")]
+    client = Client(**CUBE.model_dump(exclude={"bank_accounts"}), bank_accounts=accounts, id=1, created_at="",
+                    updated_at="")
+    assert ledger.settings_for(client).bank_numbers == {"1200": ("40332209",)}
+
+
 def test_a_clients_settings_hold_its_accounts_names():
     # A payment to a card whose statement shows no repayment is a transfer only when it names the card (matching).
     client = Client(**CUBE.model_dump(exclude={"bank_accounts"}), id=1, created_at="", updated_at="",

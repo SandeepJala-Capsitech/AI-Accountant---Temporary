@@ -9,7 +9,7 @@ from collections import Counter
 from dataclasses import dataclass, field
 from decimal import ROUND_HALF_UP, Decimal
 from itertools import combinations
-from typing import Optional, Sequence
+from typing import Callable, Optional, Sequence
 
 from .accounts import (BY_CODE, CARDS, CLEARING, CREDITORS, DEBTORS, DIRECTORS_LOANS, OWNER_CODES, PAYE, STAFF_EXPENSES, SUSPENSE,
                        AccountType)
@@ -925,14 +925,13 @@ def _named_accounts(rows: list[Transaction], settings: BusinessSettings) -> list
     advances to the current account in lines worded "->504110/40332209/GBP/C 28202875", 40332209 being the current
     account's number: the model coded 181 of them to the reserve account or the other current account, nothing paired
     them with the current account's side (read as Loans), and £1,359,088.92 went to Suspense. Whole numbers only (a
-    card number 5569510000000000 doesn't name an account numbered 556951). A line that names its own account, or two
-    of the client's, is left as it is, as is one a person coded or linked, or one not booked."""
+    card number 5569510000000000 doesn't name an account numbered 55695100). A line that names its own account, or
+    two of the client's, is left as it is, as is one a person coded or linked, or one not booked."""
     out = list(rows)
     for n, tx in enumerate(rows):
         if tx.document_type != "statement" or tx.link or tx.account_chosen or not booked_line(tx):
             continue
-        words = set(memory.line_tokens(tx.description) + memory.line_tokens(tx.counterparty))
-        named = {code: found for code, held in settings.bank_numbers.items() if (found := words.intersection(held))}
+        named = _numbers_named(tx, settings)
         if len(named) != 1:
             continue
         [(code, found)] = named.items()
@@ -946,6 +945,12 @@ def _named_accounts(rows: list[Transaction], settings: BusinessSettings) -> list
             "named_account", f"Recoded from {was.name if was else 'its account'} to {BY_CODE[code].name}: the line "
                              f"names its account number {min(found)}.", "info")]})
     return out
+
+
+def _numbers_named(tx: Transaction, settings: BusinessSettings) -> dict[str, set[str]]:
+    """The client's accounts whose numbers (bank_numbers) the line's words name, by code, with the numbers named."""
+    words = set(memory.line_tokens(tx.description) + memory.line_tokens(tx.counterparty))
+    return {code: found for code, held in settings.bank_numbers.items() if (found := words.intersection(held))}
 
 
 def _pair_transfers(rows: list[Transaction], settings: BusinessSettings, changes: list[dict],
@@ -1044,6 +1049,31 @@ def _unmatched_transfers(rows: list[Transaction], settings: BusinessSettings, ch
     when it names the card (_names_card): Green Courier's "NATWEST ONECARD" lines, not the 11 American Express merchant
     fees the model coded to its OneCard. A line whose account a person chose stays as it is."""
     own = set(settings.bank_accounts)
+    unshown = _unshown(rows, settings)
+
+    def bank(tx: Transaction) -> str:
+        return tx.bank_account or settings.bank_account
+
+    for n, tx in enumerate(rows):
+        if (n in paired or tx.document_type != "statement" or tx.link or not booked_line(tx) or tx.account_chosen
+                or tx.account_code not in own or tx.account_code == bank(tx)):
+            continue
+        if not unshown(tx):   # the other account's statements can't say the money didn't move
+            continue
+        other = BY_CODE[tx.account_code].name
+        said = (f"Read as paid in from {other}, but no {other} statement shows it going out: who paid it? Held in "
+                "Suspense until that is known." if tx.direction == Direction.IN else
+                f"Read as paid to {other}, but no {other} statement shows it coming in: where did it go? Held in "
+                "Suspense until that is known.")
+        rows[n] = normalise(tx.model_copy(update={"account_code": SUSPENSE}), settings)
+        changes[n]["issues"] = rows[n].issues + [issue("transfer_unmatched", said, "warning")]
+
+
+def _unshown(rows: list[Transaction], settings: BusinessSettings) -> Callable[[Transaction], bool]:
+    """Whether the statements of the client's account a line is coded to say the money didn't move through it, as
+    _unmatched_transfers has it: they show money moving the other way, so they would show this too; for a payment to
+    a card, they show a repayment coming in, or the line doesn't name the card."""
+    own = set(settings.bank_accounts)
 
     def bank(tx: Transaction) -> str:
         return tx.bank_account or settings.bank_account
@@ -1054,23 +1084,12 @@ def _unmatched_transfers(rows: list[Transaction], settings: BusinessSettings, ch
     repaid = {bank(tx) for tx in lines if bank(tx) in CARDS and tx.direction == Direction.IN
               and ((tx.account_code in own and tx.account_code != bank(tx))
                    or card_payment(tx.description, tx.counterparty))}
-    for n, tx in enumerate(rows):
-        if (n in paired or tx.document_type != "statement" or tx.link or not booked_line(tx) or tx.account_chosen
-                or tx.account_code not in own or tx.account_code == bank(tx)):
-            continue
+
+    def unshown(tx: Transaction) -> bool:
         if tx.account_code in CARDS and tx.direction == Direction.OUT and tx.account_code in statements:
-            unsaid = tx.account_code not in repaid and _names_card(tx, settings.bank_names.get(tx.account_code))
-        else:
-            unsaid = (tx.account_code, Direction.OUT if tx.direction == Direction.IN else Direction.IN) not in shown
-        if unsaid:   # the other account's statements can't say the money didn't move
-            continue
-        other = BY_CODE[tx.account_code].name
-        said = (f"Read as paid in from {other}, but no {other} statement shows it going out: who paid it? Held in "
-                "Suspense until that is known." if tx.direction == Direction.IN else
-                f"Read as paid to {other}, but no {other} statement shows it coming in: where did it go? Held in "
-                "Suspense until that is known.")
-        rows[n] = normalise(tx.model_copy(update={"account_code": SUSPENSE}), settings)
-        changes[n]["issues"] = rows[n].issues + [issue("transfer_unmatched", said, "warning")]
+            return tx.account_code in repaid or not _names_card(tx, settings.bank_names.get(tx.account_code))
+        return (tx.account_code, Direction.OUT if tx.direction == Direction.IN else Direction.IN) in shown
+    return unshown
 
 
 _ANY_CARD = {"credit", "card", "account", "business", "company", "the"}   # words any card's name may hold
@@ -1091,7 +1110,16 @@ def _one_sided_transfers(rows: list[Transaction], settings: BusinessSettings, ch
     for the same amount and within a few days, coded to an account that is none of them (the bank's direct debit to
     the card company read as a cost). That line is recoded to the first line's account and checked again; then the
     two pair as any transfer does. A line a person linked, or said is not the same as the other, stays apart; a line
-    whose account a person chose is not recoded."""
+    whose account a person chose is not recoded.
+
+    Then a line coded to another of the client's accounts whose statements say the money didn't move through it
+    (_unshown), when a third of its accounts shows the same amount moving the other way within a few days, on a line
+    coded to an account that is none of them, and each is the other's only such line: the money moved between those
+    two, so each is recoded to the other's account and checked again, and they pair. Green Courier's current account
+    paid its invoice-finance account 29 times (£17,895.19), and the model read the line in, "THE GREEN COURIER FROM GR
+    73862185", as from the other current account, whose statement doesn't show it, and the line out as Loans: no
+    account number on either says where the money went, so W10 held one side in Suspense and the other stayed on
+    Loans. A line that names the number of the account it is coded to keeps it (_named_accounts)."""
     own = set(settings.bank_accounts)
 
     def bank(tx: Transaction) -> str:
@@ -1102,34 +1130,53 @@ def _one_sided_transfers(rows: list[Transaction], settings: BusinessSettings, ch
         return (n not in paired and tx.document_type == "statement" and not tx.link and tx.date is not None
                 and booked_line(tx))
 
-    sure = [n for n in range(len(rows)) if free(n) and rows[n].account_code in own and bank(rows[n]) in own
-            and rows[n].account_code != bank(rows[n])]
-    loose = [n for n in range(len(rows)) if free(n) and not rows[n].account_chosen
-             and rows[n].account_code not in own and bank(rows[n]) in own]
-    pairs = sorted((abs(rows[s].date - rows[k].date), rows[s].date, s, k) for s in sure for k in loose
-                   if bank(rows[k]) == rows[s].account_code and rows[k].direction != rows[s].direction
-                   and rows[k].gross == rows[s].gross and abs(rows[s].date - rows[k].date) <= TRANSFER_DAYS
-                   and k not in apart[s])
-    found: set[int] = set()
-    for _, _, s, k in pairs:
-        if s in found or k in found:
-            continue
-        found |= {s, k}
+    def other_way(s: int, k: int) -> bool:
+        """Whether k may be s's other side: the other way, the same amount, within a few days, not said apart."""
+        return (rows[k].direction != rows[s].direction and rows[k].gross == rows[s].gross
+                and abs(rows[s].date - rows[k].date) <= TRANSFER_DAYS and k not in apart[s])
+
+    def pair(s: int, k: int, said: Optional[str] = None) -> None:
+        """k recoded to s's account and checked again, and the two paired; said: why s was recoded, if it was."""
         was = BY_CODE.get(rows[k].account_code)
         rows[k] = normalise(rows[k].model_copy(update={"account_code": bank(rows[s])}), settings)
         out, into = (k, s) if rows[k].direction == Direction.OUT else (s, k)
         line = rows[out]
         changes[into]["recorded_by"] = Settlement(ref=line.document_ref or f"row-{out}", amount=line.gross,
                                                   date=line.date, description=line.description, kind=line.document_type)
-        recoded = (f"Recoded from {was.name if was else 'its account'} to {BY_CODE[bank(rows[s])].name}: it moves "
-                   f"money between the client's accounts, as the {BY_CODE[bank(rows[s])].name} statement shows on "
-                   f"{long_date(rows[s].date)}.")
+        notes = {s: said, k: (f"Recoded from {was.name if was else 'its account'} to {BY_CODE[bank(rows[s])].name}: "
+                              f"it moves money between the client's accounts, as the {BY_CODE[bank(rows[s])].name} "
+                              f"statement shows on {long_date(rows[s].date)}.")}
         other = f"The other side of {line.description} on {long_date(line.date)}: booked once, from that line."
-        if k == out:
-            changes[k]["issues"] = rows[k].issues + [issue("transfer", recoded, "info", related=[s])]
-            changes[into]["issues"] = rows[into].issues + [issue("transfer", other, "info", related=[out])]
-        else:
-            changes[k]["issues"] = rows[k].issues + [issue("transfer", f"{recoded} {other}", "info", related=[out])]
+        if notes[out]:
+            changes[out]["issues"] = rows[out].issues + [issue("transfer", notes[out], "info", related=[into])]
+        changes[into]["issues"] = rows[into].issues + [issue("transfer", f"{notes[into]} {other}" if notes[into]
+                                                             else other, "info", related=[out])]
+
+    sure = [n for n in range(len(rows)) if free(n) and rows[n].account_code in own and bank(rows[n]) in own
+            and rows[n].account_code != bank(rows[n])]
+    loose = [n for n in range(len(rows)) if free(n) and not rows[n].account_chosen
+             and rows[n].account_code not in own and bank(rows[n]) in own]
+    pairs = sorted((abs(rows[s].date - rows[k].date), rows[s].date, s, k) for s in sure for k in loose
+                   if bank(rows[k]) == rows[s].account_code and other_way(s, k))
+    found: set[int] = set()
+    for _, _, s, k in pairs:
+        if s in found or k in found:
+            continue
+        found |= {s, k}
+        pair(s, k)
+    unshown = _unshown(rows, settings)
+    third = [(s, k) for s in sure if s not in found and not rows[s].account_chosen and unshown(rows[s])
+             and rows[s].account_code not in _numbers_named(rows[s], settings)
+             for k in loose if k not in found and bank(rows[k]) not in (bank(rows[s]), rows[s].account_code)
+             and other_way(s, k)]
+    by_s, by_k = Counter(s for s, _ in third), Counter(k for _, k in third)
+    for s, k in third:
+        if by_s[s] == by_k[k] == 1:   # nothing else could be either's other side
+            found |= {s, k}
+            was, to = BY_CODE[rows[s].account_code].name, BY_CODE[bank(rows[k])].name
+            rows[s] = normalise(rows[s].model_copy(update={"account_code": bank(rows[k])}), settings)
+            pair(s, k, f"Recoded from {was} to {to}: no {was} statement shows it, and {to}'s shows the same amount "
+                       f"moving the other way on {long_date(rows[k].date)}.")
     return found
 
 
