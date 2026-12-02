@@ -29,9 +29,11 @@ def bank_codes(client: Client) -> tuple[str, ...]:
 
 def settings_for(client: Client) -> BusinessSettings:
     """How a client's rows are booked: its name (whose books), its VAT registration and kind of business, its bank
-    accounts and cards, their names and the account numbers those hold, the memories it has not forgotten and the end
-    of its last closed year. Its first current account is the default bank (its first account if it has none)."""
+    accounts and cards, their names and the account numbers those hold, its first year, the memories it has not
+    forgotten and the end of its last closed year. Its first current account is the default bank (its first account if
+    it has none)."""
     codes = bank_codes(client)
+    first_year = year_bounds(client.first_year_end, 0)
     default = next((a.code for a in client.bank_accounts if a.kind == "current"), codes[0])
     # An account number is a run of exactly 8 digits (UK account numbers are): not the sort code too.
     numbers = {a.code: tuple(re.findall(r"(?<!\d)\d{8}(?!\d)", a.name)) for a in client.bank_accounts}
@@ -41,7 +43,7 @@ def settings_for(client: Client) -> BusinessSettings:
                             bank_numbers={code: held for code, held in numbers.items() if held},
                             bank_names={a.code: a.name for a in client.bank_accounts},
                             owners=owner_slots_of(client), owner_names=tuple(name for _, name in owners_of(client)),
-                            books_start=year_bounds(client.first_year_end, 0)[0],
+                            books_start=first_year[0], first_year_end=first_year[1],
                             capitalise_from=client.capitalise_from, nature_of_business=client.nature_of_business,
                             sic_code=client.sic_code, related_companies=tuple(client.related_companies),
                             memories=tuple(m for m in client.memories if m.forgotten_at is None),

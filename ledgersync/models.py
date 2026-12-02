@@ -148,6 +148,8 @@ class BusinessSettings(BaseModel):
     period_end: Optional[dt.date] = None
     books_start: Optional[dt.date] = None      # the first day of the client's first year: a row dated before it is
                                                # already in the opening balances
+    first_year_end: Optional[dt.date] = None   # the last day of the client's first year: what was owed when it began
+                                               # is paid in it
     bank_account: str = BANK                   # the default bank: a receipt's, and a bank line's without its own
     bank_accounts: tuple[str, ...] = (BANK,)   # the client's bank accounts and cards, by code
     # For each of them, by code, the account numbers its name holds: the runs of exactly 8 digits ("NatWest 504110

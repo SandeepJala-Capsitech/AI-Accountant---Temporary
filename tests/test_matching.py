@@ -1382,7 +1382,8 @@ def test_a_line_naming_an_account_whose_statement_doesnt_show_it_says_what_it_na
 # ─── A transfer read as to or from the wrong one of the client's accounts ───────
 
 # Green Courier's two current accounts (1200, 1201) and its invoice-finance account (1202), each statement in.
-CURRENT_AND_FINANCE = HELPER_SETTINGS.model_copy(update={"bank_accounts": ("1200", "1201", "1202")})
+CURRENT_AND_FINANCE = HELPER_SETTINGS.model_copy(update={"business_name": "The Green Courier Ltd",
+                                                         "bank_accounts": ("1200", "1201", "1202")})
 
 
 def _from_the_wrong_account(*others):
@@ -1395,7 +1396,7 @@ def _from_the_wrong_account(*others):
 
 
 def test_a_transfer_read_as_from_the_wrong_account_pairs_with_the_account_that_shows_it():
-    # Green Courier: 29 times, £17,895.19 in all, the line in was held in Suspense (1201's statement doesn't show it)
+    # Green Courier: 28 times, £16,921.97 in all, the line in was held in Suspense (1201's statement doesn't show it)
     # and the current account's line out stayed on Loans; no account number on either line says where it went.
     lines = _from_the_wrong_account()
     ready = {tx.document_ref: tx for tx in normalise_and_match(lines, CURRENT_AND_FINANCE)}
@@ -1438,6 +1439,33 @@ def test_a_transfer_from_an_account_whose_statements_arent_in_isnt_moved_to_anot
     into, out, _ = _from_the_wrong_account()
     ready = {tx.document_ref: tx for tx in normalise_and_match([into, out], CURRENT_AND_FINANCE)}
     assert (ready["in"].account_code, ready["out"].account_code) == ("1201", "2300")
+
+
+@pytest.mark.parametrize("wording, paired", [("THE GREEN COURIER", True), ("TRF TO FACFLOW 0408", True),
+                                             ("ACME SUPPLIES LTD", False), ("GREEN GROCERS LTD", False)])
+def test_the_other_side_must_say_it_moves_the_clients_own_money(wording, paired):
+    # The line on the third account may be a sale or a supplier's payment of the same amount that day: it is the
+    # transfer's other side only when it carries the client's own name or says it is a transfer.
+    into, out, other = _from_the_wrong_account()
+    lines = [into, out.model_copy(update={"description": wording}), other]
+    ready = {tx.document_ref: tx for tx in normalise_and_match(lines, CURRENT_AND_FINANCE)}
+    assert (ready["in"].account_code, ready["out"].account_code) == (("1200", "1202") if paired else ("9998", "2300"))
+
+
+def test_two_lines_that_one_other_side_could_pair_leave_both_held():
+    into, out, other = _from_the_wrong_account()
+    twin = into.model_copy(update={"document_ref": "twin", "date": dt.date(2023, 8, 5)})
+    ready = {tx.document_ref: tx for tx in normalise_and_match([into, twin, out, other], CURRENT_AND_FINANCE)}
+    assert [ready[ref].account_code for ref in ("in", "twin", "out")] == ["9998", "9998", "2300"]
+
+
+def test_a_line_said_apart_or_linked_isnt_taken_for_the_other_side():
+    into, out, other = _from_the_wrong_account()
+    said_apart = match([normalise(tx, CURRENT_AND_FINANCE) for tx in (into, out, other)], CURRENT_AND_FINANCE,
+                       apart=[{1}, {0}, set()])
+    assert (said_apart[0].account_code, said_apart[1].account_code) == ("9998", "2300")
+    linked = normalise_and_match([into, out.model_copy(update={"link": ["bill"]}), other], CURRENT_AND_FINANCE)
+    assert (linked[0].account_code, linked[1].account_code) == ("9998", "2300")
 
 
 def test_a_line_naming_its_accounts_number_isnt_moved_to_another():
@@ -2681,10 +2709,66 @@ def test_an_hmrc_payment_naming_no_tax_isnt_asked_about_vat_the_client_doesnt_pa
 @pytest.mark.parametrize("text, account", [("HMRC VAT 123456789", "2202"), ("HMRC PAYE 0624", "2210"),
                                            ("HMRC NIC", "2210"), ("HMRC COTAX", "2320"),
                                            ("HMRC CORPORATION TAX", "2320"),
-                                           ("HMRC NDDS 1234567890A00101A", "2320")])   # its payment reference
+                                           ("HMRC NDDS 1234567890A00101A", "2320"),   # its payment reference
+                                           ("HMRC CORP TAX", "2320"), ("HMRC CORPN TAX", "2320"),
+                                           ("HMRC CORPTAX", "2320"), ("HMRC C/TAX", "2320"), ("HMRC CTAX", "2320"),
+                                           ("HMRC CORPORATION  TAX", "2320"), ("HMRC NAT INS", "2210"),
+                                           ("HMRC SELF ASSESSMEN", "2210"),   # cut short by the bank
+                                           ("HMRC CIS", "2210"), ("HMRC P.A.Y.E", "2210"), ("HMRC VATDD", "2202")])
 def test_an_hmrc_payment_naming_its_tax_is_left_as_read(text, account):
     [ready] = normalise_and_match([_hmrc("2000.00", text, account)], HELPER_SETTINGS)
     assert ready.account_code == account and not [i for i in ready.issues if i.code.startswith("hmrc")]
+
+
+@pytest.mark.parametrize("text", [NDDS, "Paid to HMRC SDDS", "HMRC TPS CD 9627", "HMRC ETMP CD 9635"])
+def test_an_hmrc_payment_worded_only_by_how_it_was_paid_names_no_tax(text):
+    [ready] = normalise_and_match([_hmrc("190.14", text, "2210")], HELPER_SETTINGS)
+    assert ready.account_code == "9998" and only_issue(ready, "hmrc_which_tax").severity == "warning"
+
+
+def test_an_hmrc_payment_naming_no_tax_that_two_owed_taxes_fit_is_asked_about():
+    settings = HELPER_SETTINGS.model_copy(update={"taxes_owed_at_start": {"2202": Decimal("15046.82"),
+                                                                          "2320": Decimal("15030.00")}})
+    [ready] = normalise_and_match([_hmrc("15046.82", NDDS, "2210")], settings)
+    assert ready.account_code == "9998" and only_issue(ready, "hmrc_which_tax").severity == "warning"
+
+
+def test_a_payment_to_hmrc_shipley_quoting_its_corporation_tax_reference_stays_corporation_tax():
+    # The reference says which tax it is, whatever the owed amounts would say.
+    settings = HELPER_SETTINGS.model_copy(update={"taxes_owed_at_start": {"2210": Decimal("21560.69")}})
+    [ready] = normalise_and_match([_hmrc("21560.69", "Sent money to HMRC Shipley 1234567890A00101A", "2320")], settings)
+    assert ready.account_code == "2320" and not [i for i in ready.issues if i.code.startswith("hmrc")]
+
+
+def test_an_opening_balance_pins_only_its_first_payment():
+    # A balance owed when the first year began is paid once: a later payment of the same amount is another tax's.
+    settings = HELPER_SETTINGS.model_copy(update={"taxes_owed_at_start": {"2202": Decimal("15046.82")}})
+    first = _hmrc("15046.82", NDDS, "2210")
+    later = first.model_copy(update={"date": dt.date(2026, 1, 5), "document_ref": "later"})
+    ready = {tx.document_ref: tx for tx in normalise_and_match([later, first], settings)}
+    assert ready["h"].account_code == "2202" and only_issue(ready["h"], "hmrc_account").severity == "info"
+    assert ready["later"].account_code == "9998" and only_issue(ready["later"], "hmrc_which_tax").severity == "warning"
+
+
+def test_an_opening_balance_pins_only_its_first_payment_to_hmrc_shipley():
+    # W11 alike: a later payment that fits the balance is left as read when read as corporation tax or PAYE, and
+    # asked about when read as VAT.
+    settings = HELPER_SETTINGS.model_copy(update={"taxes_owed_at_start": {"2320": Decimal("21600.75")}})
+    first = _hmrc("21560.69", "Sent money to HMRC Shipley", "2202")
+    vat = first.model_copy(update={"date": dt.date(2026, 2, 2), "document_ref": "vat"})
+    paye = first.model_copy(update={"date": dt.date(2026, 3, 2), "document_ref": "paye", "account_code": "2210"})
+    ready = {tx.document_ref: tx for tx in normalise_and_match([paye, vat, first], settings)}
+    assert ready["h"].account_code == "2320" and only_issue(ready["h"], "hmrc_account").severity == "info"
+    assert ready["vat"].account_code == "9998" and only_issue(ready["vat"], "hmrc_which_tax").severity == "warning"
+    assert ready["paye"].account_code == "2210" and not [i for i in ready["paye"].issues if i.code.startswith("hmrc")]
+
+
+def test_an_opening_balance_doesnt_pin_a_payment_after_the_first_year():
+    settings = HELPER_SETTINGS.model_copy(update={"taxes_owed_at_start": {"2202": Decimal("15046.82")},
+                                                  "books_start": dt.date(2024, 12, 1),
+                                                  "first_year_end": dt.date(2025, 11, 30)})
+    [ready] = normalise_and_match([_hmrc("15046.82", NDDS, "2210")], settings)   # dated 2 Dec 2025: the second year
+    assert ready.account_code == "9998" and only_issue(ready, "hmrc_which_tax").severity == "warning"
 
 
 # Green Courier's current account and card, as the client names them.

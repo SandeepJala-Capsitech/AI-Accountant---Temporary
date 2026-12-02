@@ -440,6 +440,13 @@ def test_an_account_number_is_eight_digits_not_the_sort_code():
     assert ledger.settings_for(client).bank_numbers == {"1200": ("40332209",)}
 
 
+def test_a_clients_settings_hold_its_first_year():
+    # What was owed when the first year began is paid in it (matching._first_payments).
+    client = Client(**CUBE.model_dump(), id=1, created_at="", updated_at="")
+    settings = ledger.settings_for(client)
+    assert (settings.books_start, settings.first_year_end) == (dt.date(2026, 4, 1), dt.date(2027, 3, 31))
+
+
 def test_a_clients_settings_hold_its_accounts_names():
     # A payment to a card whose statement shows no repayment is a transfer only when it names the card (matching).
     client = Client(**CUBE.model_dump(exclude={"bank_accounts"}), id=1, created_at="", updated_at="",

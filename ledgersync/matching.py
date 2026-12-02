@@ -680,16 +680,37 @@ def _hmrc_references(rows: list[Transaction], settings: BusinessSettings, paired
 CORPORATION_TAX, VAT_LIABILITY = "2320", "2202"
 _VAT_ACCOUNTS = ("2200", "2201", "2202")
 # HMRC's accounts that take corporation tax and PAYE, never VAT (which goes to "HMRC VAT"), and PAYE's own office.
-_NOT_VAT = re.compile(r"\b(shipley|cumbernauld|accounts? of(fice)?)\b", re.I)
-_ACCOUNTS_OFFICE = re.compile(r"\baccounts? of(fice)?\b", re.I)
-# What says which of HMRC's taxes a payment is: the tax's name, or one of the offices above.
-_NAMES_TAX = re.compile(r"\b(vat|paye|nics?|ni|national insurance|corporation tax|ct|cotax|self[- ]?assessment|sa|"
-                        r"shipley|cumbernauld|accounts? of(fice)?)\b", re.I)
+_NOT_VAT = re.compile(r"\b(shipley|cumbernauld|accounts?\s+of(fice)?)\b", re.I)
+_ACCOUNTS_OFFICE = re.compile(r"\baccounts?\s+of(fice)?\b", re.I)
+# What says which of HMRC's taxes a payment is: the tax's name, as banks write it ("CORPN TAX", "C/TAX", "NAT INS",
+# "P.A.Y.E", "VATDD", "SELF ASSESSMEN" cut short), or one of the offices above. How it was paid ("NDDS", "SDDS", "TPS",
+# "ETMP") says nothing.
+_NAMES_TAX = re.compile(r"\b(vat\w*|p\.?a\.?y\.?e|nics?|ni|nat(ional)?\s+ins(urance)?|corp(oration|n)?\.?\s*tax|"
+                        r"c/?tax|ct|cotax|self\s*-?\s*assess\w*|sa|cis|shipley|cumbernauld|accounts?\s+of(fice)?)\b",
+                        re.I)
 
 
 def _owed_near(gross: Decimal, owed: Decimal) -> bool:
     """Whether a payment is about what was owed: within £50, or 1% of it."""
     return abs(gross - owed) <= max(Decimal("50.00"), (owed * Decimal("0.01")).quantize(PENNY))
+
+
+def _first_payments(rows: list[Transaction], settings: BusinessSettings) -> dict[str, Optional[int]]:
+    """For each tax owed when the client's first year began (taxes_owed_at_start), the place of the line that pays it:
+    the earliest bank line out to HMRC in that year of about that much (_owed_near), whatever it was read as. A balance
+    is paid once, so no later line is taken for its payment; None when two lines of that first day fit it, as nothing
+    says which."""
+    lines = sorted((tx.date, n) for n, tx in enumerate(rows)
+                   if tx.document_type == "statement" and tx.direction == Direction.OUT and tx.date and booked_line(tx)
+                   and "hmrc" in f"{tx.description or ''} {tx.counterparty or ''}".lower()
+                   and not (settings.books_start and tx.date < settings.books_start)
+                   and not (settings.first_year_end and tx.date > settings.first_year_end))
+    first: dict[str, Optional[int]] = {}
+    for code, owed in settings.taxes_owed_at_start.items():
+        fitting = [(day, n) for day, n in lines if _owed_near(rows[n].gross, owed)]
+        earliest = [n for day, n in fitting if day == fitting[0][0]]
+        first[code] = earliest[0] if len(earliest) == 1 else None
+    return first
 
 
 def _hmrc_accounts(rows: list[Transaction], settings: BusinessSettings) -> list[Transaction]:
@@ -703,10 +724,13 @@ def _hmrc_accounts(rows: list[Transaction], settings: BusinessSettings) -> list[
     debit, "HMRC NDDS" and a reference its bank's export spoilt ("1.07416e+17"): the model booked 13 of them
     (£99,139.21) to PAYE, one to VAT and one to corporation tax, and the accountant had the 13 as VAT and corporation
     tax. VAT is one of the three only on a day the client is VAT registered; one read as VAT on another day is
-    _no_vat_unregistered's. A line a person coded or linked, or one whose payment reference says which tax it is
-    (_hmrc_references), stays as it is."""
+    _no_vat_unregistered's. A balance owed when the first year began is paid once: only the earliest line in that
+    year that fits it (_first_payments) is booked to it, and a later one is asked about (or, read as corporation tax
+    or PAYE beside HMRC Shipley, left as read). A line a person coded or linked, or one whose payment reference says
+    which tax it is (_hmrc_references), stays as it is."""
     out = list(rows)
     owed = settings.taxes_owed_at_start
+    paid_by = _first_payments(rows, settings)
     for n, tx in enumerate(rows):
         text = f"{tx.description or ''} {tx.counterparty or ''}"
         unnamed = not _NAMES_TAX.search(text)   # nothing on the line says which tax
@@ -722,7 +746,7 @@ def _hmrc_accounts(rows: list[Transaction], settings: BusinessSettings) -> list[
             code, why = PAYE, "HMRC's Accounts Office takes PAYE"
         else:
             fits = [c for c in taxes if c in owed and _owed_near(tx.gross, owed[c])]
-            code = fits[0] if len(fits) == 1 else None
+            code = fits[0] if len(fits) == 1 and paid_by.get(fits[0]) == n else None   # the balance's own payment
             said = ("the line doesn't say which of HMRC's taxes it pays" if unnamed else
                     "HMRC Shipley and Cumbernauld take no VAT")
             why = f"{said}, and £{owed[code]:,.2f} of {BY_CODE[code].name} was owed when the year began" if code else ""
@@ -1092,9 +1116,10 @@ def _unmatched_transfers(rows: list[Transaction], settings: BusinessSettings, ch
 
 
 def _unshown(rows: list[Transaction], settings: BusinessSettings) -> Callable[[Transaction], bool]:
-    """Whether the statements of the client's account a line is coded to say the money didn't move through it, as
-    _unmatched_transfers has it: they show money moving the other way, so they would show this too; for a payment to
-    a card, they show a repayment coming in, or the line doesn't name the card."""
+    """A test of a line coded to another of the client's accounts: whether that account's statements say the money
+    didn't move through it, as _unmatched_transfers has it. They do when they show money moving the other way, so they
+    would show this too; for a payment to a card, when they show a repayment coming in, or the line doesn't name the
+    card."""
     own = set(settings.bank_accounts)
 
     def bank(tx: Transaction) -> str:
@@ -1131,6 +1156,18 @@ def _names_card(tx: Transaction, settings: BusinessSettings, code: str) -> bool:
                                           or (bool(wanted) and wanted <= words))
 
 
+_TRANSFER_WORDS = {"tfr", "trf", "transfer", "xfer"}
+
+
+def _says_transfer(tx: Transaction, settings: BusinessSettings) -> bool:
+    """Whether the line says it moves the client's own money: its words hold the client's name (each word of it but
+    legal forms and bank and trade words, _words: GREEN and COURIER for "The Green Courier Ltd"), or TFR, TRF, transfer
+    or XFER."""
+    words = set(re.findall(r"[a-z]+", f"{tx.description or ''} {tx.counterparty or ''}".lower()))
+    name = set(_words(settings.business_name))
+    return bool(words & _TRANSFER_WORDS) or (bool(name) and name <= words)
+
+
 def _one_sided_transfers(rows: list[Transaction], settings: BusinessSettings, changes: list[dict],
                          apart: list[set[int]], paired: set[int]) -> set[int]:
     """Transfers only one side of which was coded as one: a line on one of the client's accounts coded to another of
@@ -1142,12 +1179,14 @@ def _one_sided_transfers(rows: list[Transaction], settings: BusinessSettings, ch
 
     Then a line coded to another of the client's accounts whose statements say the money didn't move through it
     (_unshown), when a third of its accounts shows the same amount moving the other way within a few days, on a line
-    coded to an account that is none of them, and each is the other's only such line: the money moved between those
-    two, so each is recoded to the other's account and checked again, and they pair. Green Courier's current account
-    paid its invoice-finance account 29 times (£17,895.19), and the model read the line in, "THE GREEN COURIER FROM GR
-    73862185", as from the other current account, whose statement doesn't show it, and the line out as Loans: no
-    account number on either says where the money went, so W10 held one side in Suspense and the other stayed on
-    Loans. A line that names the number of the account it is coded to keeps it (_named_accounts)."""
+    coded to an account that is none of them which says it moves the client's own money (_says_transfer), and each is
+    the other's only such line: the money moved between those two, so each is recoded to the other's account and
+    checked again, and they pair. Green Courier's current account paid its invoice-finance account 29 times; 28 times
+    (£16,921.97) the model read the line in ("THE GREEN COURIER FROM GREENCOURIER", or "FROM GR 73862185") as from the
+    other current account, whose statement doesn't show it, and the line out ("THE GREEN COURIER TRF TO FACFLOW") as
+    Loans: no account number on either says where the money went, so W10 held one side in Suspense and the other
+    stayed on Loans. A line of the same amount that doesn't say so may be a sale or a supplier's payment, and isn't
+    taken for the other side. A line that names the number of the account it is coded to keeps it (_named_accounts)."""
     own = set(settings.bank_accounts)
 
     def bank(tx: Transaction) -> str:
@@ -1193,10 +1232,10 @@ def _one_sided_transfers(rows: list[Transaction], settings: BusinessSettings, ch
         found |= {s, k}
         pair(s, k)
     unshown = _unshown(rows, settings)
+    worded = [k for k in loose if k not in found and _says_transfer(rows[k], settings)]
     third = [(s, k) for s in sure if s not in found and not rows[s].account_chosen and unshown(rows[s])
              and rows[s].account_code not in _numbers_named(rows[s], settings)
-             for k in loose if k not in found and bank(rows[k]) not in (bank(rows[s]), rows[s].account_code)
-             and other_way(s, k)]
+             for k in worded if bank(rows[k]) not in (bank(rows[s]), rows[s].account_code) and other_way(s, k)]
     by_s, by_k = Counter(s for s, _ in third), Counter(k for _, k in third)
     for s, k in third:
         if by_s[s] == by_k[k] == 1:   # nothing else could be either's other side
