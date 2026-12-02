@@ -22,7 +22,8 @@ MATCHING_ISSUES = {"shares_unconfirmed", "transfer_unmatched", "hmrc_account", "
                    "not_vat_invoice", "date_conflict", "date_from_claim", "date_from_bank", "booked_twice",
                    "amount_conflict", "open_document", "no_payroll", "transfer", "sale_without_vat",
                    "payout_report", "subtotal_only", "claimed_less", "not_on_statement", "till_takings",
-                   "addressed_to", "refund_of_overpayment", "reversed", "not_claimed", "claim_receipts_unclear"}
+                   "addressed_to", "refund_of_overpayment", "reversed", "not_claimed", "claim_receipts_unclear",
+                   "remembered"}
 # Issues statements.check_statement adds to bank lines, and file_dates.check_file_date to a document; derived too,
 # so checking again replaces them.
 STATEMENT_ISSUES = {"statement_gap", "statement_total", "file_date"}

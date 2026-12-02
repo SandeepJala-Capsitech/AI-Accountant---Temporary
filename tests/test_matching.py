@@ -96,7 +96,8 @@ from helpers import row as helper_row
 from ledgersync.checks import booked, issue, normalise
 from ledgersync.evidence_rules import document_rule
 from ledgersync.matching import match
-from ledgersync.models import BusinessSettings, Direction, Issue, Transaction
+from ledgersync.memory import payee_key
+from ledgersync.models import BusinessSettings, Direction, Issue, Memory, Transaction
 from ledgersync.posting import journal_for, trial_balance
 
 SETTINGS = BusinessSettings()
@@ -2501,3 +2502,143 @@ def test_a_transfer_to_an_account_whose_statement_shows_nothing_coming_in_stays_
     repay = _line("1200", "out", "5000.00", dt.date(2023, 5, 20), "1240", "r", "NATWEST ONECARD")
     ready = {tx.document_ref: tx for tx in normalise_and_match([spend, repay], BANK_AND_CARD)}
     assert ready["r"].account_code == "1240" and not [i for i in ready["r"].issues if i.code == "transfer_unmatched"]
+
+
+# ─── The client's coding memories ──────────────────────────────────────────────
+# A rule a person made by saying "Always": the client's bank and card lines that match it are coded as it says on every
+# recalculation, after the transfers both statements show and before the other rules. Nothing is written to the rows.
+
+def _memory(account, payee="", words=(), id=1, made_at="2026-11-12T09:30:00+00:00") -> Memory:
+    return Memory(id=id, payee=payee_key(payee), words=words, account_code=account, made_by="a@firm.test",
+                  made_at=made_at, how="correction")
+
+
+def _remembering(*memories: Memory, settings: BusinessSettings = HELPER_SETTINGS) -> BusinessSettings:
+    return settings.model_copy(update={"memories": memories})
+
+
+def _trooli(**changes) -> Transaction:
+    """3D Planning's broadband, out of the current account, read as postage."""
+    return helper_row(**{**dict(gross=Decimal("35.00"), account_code="7501", bank_account="1200",
+                                document_type="statement", description="TROOLI LTD / ref: TROOLI-9000528",
+                                counterparty="TROOLI LTD", document_ref="t", date=dt.date(2026, 4, 2)), **changes})
+
+
+def test_a_memory_codes_a_line_the_model_coded_otherwise():
+    settings = _remembering(_memory("7502", payee="TROOLI LTD", id=7))
+    [ready] = normalise_and_match([_trooli()], settings)
+    assert (ready.account_code, ready.remembered_by) == ("7502", 7)
+    found = only_issue(ready, "remembered")
+    assert (found.severity, found.message) == ("info", "Coded as you said on 12 Nov 2026: TROOLI → Telephone and "
+                                                       "Internet.")
+    tb = trial_balance([_trooli()], settings)
+    assert (net(tb, "7501"), net(tb, "7502")) == (0, Decimal("35.00"))
+    [already] = normalise_and_match([_trooli(account_code="7502")], settings)   # read as the memory says: it says so
+    assert already.remembered_by == 7 and only_issue(already, "remembered").severity == "info"
+    [as_read] = normalise_and_match([_trooli()], HELPER_SETTINGS)   # the memory forgotten: the line is as read
+    assert (as_read.account_code, as_read.remembered_by) == ("7501", None)
+
+
+def test_a_memory_codes_a_line_the_reader_put_in_suspense():
+    unclear = _trooli(account_code="9998", issues=[issue("account_unclear", "Account unclear: put in Suspense. "
+                                                                            "Choose one.")])
+    [ready] = normalise_and_match([unclear], _remembering(_memory("7502", payee="TROOLI LTD")))
+    assert ready.account_code == "7502" and not [i for i in ready.issues if i.code == "account_unclear"]
+
+
+def test_a_memory_leaves_a_line_a_person_coded():
+    [ready] = normalise_and_match([_trooli(account_chosen=True)], _remembering(_memory("7502", payee="TROOLI LTD")))
+    assert (ready.account_code, ready.remembered_by) == ("7501", None)
+    assert not [i for i in ready.issues if i.code == "remembered"]
+
+
+def test_a_memory_doesnt_pull_a_real_transfer_out_of_its_pair():
+    # 3D Planning's Amex was paid off by Tide and by its sister companies, every repayment worded alike: an Always on a
+    # sister company's repayment is a keyword memory that matches Tide's too.
+    settings = _remembering(_memory("2330", words=("payment", "received")), settings=BANK_AND_CARD)
+    out, into = _card_payoff()
+    ready = {tx.document_ref: tx for tx in normalise_and_match([out, into], settings)}
+    assert ready["pay"].recorded_by.ref == "dd" and ready["pay"].remembered_by is None
+    remembered, as_read = trial_balance([out, into], settings), trial_balance([out, into], BANK_AND_CARD)
+    assert [net(remembered, code) for code in ("1200", "1240", "2330")] == [net(as_read, "1200"),
+                                                                            net(as_read, "1240"), 0]
+    sister = _line("1240", "in", "500.00", dt.date(2023, 5, 10), "1200", "sister", "Payment received - thank you")
+    ready = {tx.document_ref: tx for tx in normalise_and_match([out, into, sister], settings)}
+    assert ready["sister"].account_code == "2330" and ready["sister"].recorded_by is None
+
+
+def test_the_most_specific_memory_codes_the_line():
+    # Green red ltd: TRAVIS PERKINS is repairs, but a line mentioning LONGCROFT is the sister company's, though the
+    # TRAVIS PERKINS rule is newer; D SMALLMAN is a subcontractor, but his roof work was repairs.
+    settings = _remembering(_memory("7800", payee="TRAVIS PERKINS", id=1, made_at="2026-11-20T09:00:00+00:00"),
+                            _memory("2330", words=("longcroft",), id=2),
+                            _memory("5000", payee="D SMALLMAN", id=3, made_at="2026-11-20T09:00:00+00:00"),
+                            _memory("7800", payee="D SMALLMAN", words=("roof",), id=4))
+    lines = [_line("1200", "out", "240.00", dt.date(2026, 4, 3), "7504", "site", "TRAVIS PERKINS LONGCROFT"),
+             _line("1200", "out", "60.00", dt.date(2026, 4, 4), "7504", "shop", "TRAVIS PERKINS"),
+             _line("1200", "out", "900.00", dt.date(2026, 4, 5), "7504", "roof", "D SMALLMAN , FLAT 3 ROOF , FP"),
+             _line("1200", "out", "800.00", dt.date(2026, 4, 6), "7504", "flat", "D SMALLMAN , FLAT 3 , FP")]
+    ready = {tx.document_ref: tx for tx in normalise_and_match(lines, settings)}
+    assert [(ready[ref].account_code, ready[ref].remembered_by) for ref in ("site", "shop", "roof", "flat")] == [
+        ("2330", 2), ("7800", 1), ("7800", 4), ("5000", 3)]
+    assert only_issue(ready["site"], "remembered").message == ("Coded as you said on 12 Nov 2026: lines mentioning "
+                                                               "longcroft → Inter-company Loans.")
+    assert only_issue(ready["roof"], "remembered").message == ("Coded as you said on 12 Nov 2026: D SMALLMAN "
+                                                               "mentioning roof → Repairs and Renewals.")
+
+
+def test_a_memory_beats_the_hmrc_and_shares_rules():
+    # 4 Green 1 Red's "START UP" money was a private investor's loan: once a person says so, it isn't asked again.
+    start_up = helper_row(direction="in", gross=Decimal("50000.00"), account_code="3000", bank_account="1200",
+                          document_type="statement", description="ABDULLAH M / ref: START UP",
+                          counterparty="Abdullah M", document_ref="s", date=dt.date(2024, 12, 11))
+    shipley = _hmrc("1117.00", "Sent money to HMRC Shipley", "2202")
+    settings = _remembering(_memory("2300", payee="ABDULLAH M", id=1), _memory("2320", payee="HMRC SHIPLEY", id=2))
+    ready = {tx.document_ref: tx for tx in normalise_and_match([start_up, shipley], settings)}
+    assert ready["s"].account_code == "2300" and not [i for i in ready["s"].issues if i.code == "shares_unconfirmed"]
+    assert ready["h"].account_code == "2320" and not [i for i in ready["h"].issues if i.code == "hmrc_which_tax"]
+
+
+def test_a_memory_replaces_the_question_an_unmatched_transfer_raises():
+    other = _line("1200", "out", "35.00", dt.date(2024, 4, 2), "7502", "x", "TROOLI LTD")
+    card = _line("1240", "in", "1321.86", dt.date(2024, 4, 10), "1200", "c", "PAYMENT RECEIVED")
+    settings = _remembering(_memory("2330", words=("payment", "received")), settings=BANK_AND_CARD)
+    ready = {tx.document_ref: tx for tx in normalise_and_match([other, card], settings)}
+    assert ready["c"].account_code == "2330" and not [i for i in ready["c"].issues if i.code == "transfer_unmatched"]
+    tb = trial_balance([other, card], settings)
+    assert (net(tb, "2330"), net(tb, "9998")) == (Decimal("-1321.86"), 0)
+
+
+def test_a_line_in_a_closed_year_isnt_remembered():
+    closed = HELPER_SETTINGS.model_copy(update={"closed_until": dt.date(2025, 3, 31)})
+    settings = _remembering(_memory("7502", payee="TROOLI LTD"), settings=closed)
+    ready = normalise_and_match([_trooli(date=dt.date(2025, 3, 10), document_ref="a"),
+                                 _trooli(date=dt.date(2025, 3, 31), document_ref="b"),
+                                 _trooli(date=dt.date(2025, 4, 1), document_ref="c")], settings)
+    assert [(tx.account_code, tx.remembered_by) for tx in ready] == [("7501", None), ("7501", None), ("7502", 1)]
+
+
+def test_a_line_another_statement_already_has_keeps_its_note():
+    # Two statements of the account overlap: the line on the second is a copy, not booked, and says so.
+    first, again = _trooli(balance=Decimal("965.00")), _trooli(balance=Decimal("965.00"), document_ref="t2")
+    ready = normalise_and_match([first, again], _remembering(_memory("7502", payee="TROOLI LTD")))
+    assert ready[0].account_code == "7502" and ready[1].copy_of is not None
+    assert only_issue(ready[1], "duplicate_document").severity == "info"
+
+
+def test_a_one_sided_transfer_leaves_a_line_a_person_coded():
+    out, into = _card_payoff()
+    ready = {tx.document_ref: tx for tx in normalise_and_match([out.model_copy(update={"account_chosen": True}),
+                                                                into], BANK_AND_CARD)}
+    assert ready["dd"].account_code == "7501" and ready["pay"].recorded_by is None
+
+
+def test_a_transfer_both_statements_show_isnt_recoded_by_an_hmrc_reference():
+    # Money put by in a tax savings account, the corporation tax reference in its words: the savings statement shows
+    # it arriving, so it is a transfer, not the tax paid.
+    out = _line("1200", "out", "4000.00", dt.date(2026, 1, 5), "1210", "a", "Tax reserve HMRC 1234567890A00101A")
+    into = _line("1210", "in", "4000.00", dt.date(2026, 1, 5), "1200", "b", "From current account")
+    ready = {tx.document_ref: tx for tx in normalise_and_match([out, into], TWO_BANKS)}
+    assert ready["a"].account_code == "1210" and ready["b"].recorded_by.ref == "a"
+    tb = trial_balance([out, into], TWO_BANKS)
+    assert (net(tb, "1200"), net(tb, "1210"), net(tb, "2320")) == (Decimal("-4000.00"), Decimal("4000.00"), 0)

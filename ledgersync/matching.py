@@ -15,7 +15,8 @@ from .accounts import (BY_CODE, CARDS, CLEARING, CREDITORS, DEBTORS, DIRECTORS_L
                        AccountType)
 from .checks import (MATCHING_ISSUES, PAYROLL_OWED, STATEMENT_ISSUES, REFRESHMENTS, account_on_claim, booked, is_fare, issue,
                      long_date, normalise, reclaims_vat, registered_on, vat_implied)
-from .models import BusinessSettings, Direction, Issue, OpenItem, Settlement, Transaction
+from . import memory
+from .models import BusinessSettings, Direction, Issue, Memory, OpenItem, Settlement, Transaction
 from .payees import processor
 from .money import PENNY, ZERO, VatTreatment
 
@@ -274,18 +275,21 @@ def match_documents(rows: list[Transaction], settings: BusinessSettings,
     rows = _with_till_takings(rows, settings)
     rows = _in_pounds(rows, settings)
     rows = _payroll_summaries(rows, settings, upload_ids)
-    rows = _hmrc_references(rows, settings)
+    changes: list[dict] = [{} for _ in rows]
+    # Who codes a bank line, first wins: a person; a transfer both of the client's statements show; the client's
+    # memories; the other rules. Both sides of a transfer are the transfer's, never a payment of a document.
+    transfers = _pair_transfers(rows, settings, changes, apart)
+    rows = _remembered(rows, settings, transfers)
+    rows = _hmrc_references(rows, settings, transfers)
     rows = _hmrc_accounts(rows, settings)
     rows = _no_vat_unregistered(rows, settings)
     rows = _shares_unconfirmed(rows, settings)
+    _unmatched_transfers(rows, settings, changes, transfers)
     documents = {**_brought_forward(open_items), **_documents(rows)}
-    changes: list[dict] = [{} for _ in rows]
     _credit_notes(rows, documents, changes)
     for tx in rows:   # a write-off takes what is still owed once the payments dated before it are matched
         if tx.document_type == "write_off" and booked(tx) and tx.writes_off in documents and tx.date:
             documents[tx.writes_off].written_off = tx.date
-    # Both sides of a transfer between the client's own accounts are the transfer's, never a payment of a document.
-    transfers = _pair_transfers(rows, settings, changes, apart)
     lines = sorted((n for n, tx in enumerate(rows) if tx.document_type in _PAYMENT_LINES and n not in transfers
                     and booked_line(tx)),
                    key=lambda n: (rows[n].link is None, rows[n].date or dt.date.max, n))
@@ -647,13 +651,15 @@ _HMRC_REFERENCES = ((re.compile(r"\b\d{10}A\d{5}A\b", re.I), "2320", "a corporat
                     (re.compile(r"\b\d{3}P[A-Z]\d{7}[0-9X]\b", re.I), PAYE, "a PAYE accounts office"))
 
 
-def _hmrc_references(rows: list[Transaction], settings: BusinessSettings) -> list[Transaction]:
+def _hmrc_references(rows: list[Transaction], settings: BusinessSettings, paired: set[int]) -> list[Transaction]:
     """The rows, each bank line to or from HMRC that quotes one of its payment references on the account that reference
-    is for, whatever the line was read as, and checked again. A line a person coded or linked stays as it is."""
+    is for, whatever the line was read as, and checked again. A line a person coded or linked stays as it is, as does
+    one side of a transfer both of the client's statements show (paired): the money went to its own account."""
     out = list(rows)
     for n, tx in enumerate(rows):
         text = f"{tx.description or ''} {tx.counterparty or ''}"
-        if tx.document_type != "statement" or tx.account_chosen or tx.link or "hmrc" not in text.lower():
+        if (tx.document_type != "statement" or n in paired or tx.account_chosen or tx.link
+                or "hmrc" not in text.lower()):
             continue
         for pattern, code, what in _HMRC_REFERENCES:
             found = pattern.search(text)
@@ -941,7 +947,6 @@ def _pair_transfers(rows: list[Transaction], settings: BusinessSettings, changes
             "info", related=[a])]
     paired |= _misaddressed_transfers(rows, settings, changes, apart, paired)
     paired |= _one_sided_transfers(rows, settings, changes, apart, paired)
-    _unmatched_transfers(rows, settings, changes, paired)
     return paired
 
 
@@ -1028,7 +1033,8 @@ def _one_sided_transfers(rows: list[Transaction], settings: BusinessSettings, ch
     them (a card's statement showing the payment in from the bank), and on that other account a line the other way,
     for the same amount and within a few days, coded to an account that is none of them (the bank's direct debit to
     the card company read as a cost). That line is recoded to the first line's account and checked again; then the
-    two pair as any transfer does. A line a person linked, or said is not the same as the other, stays apart."""
+    two pair as any transfer does. A line a person linked, or said is not the same as the other, stays apart; a line
+    whose account a person chose is not recoded."""
     own = set(settings.bank_accounts)
 
     def bank(tx: Transaction) -> str:
@@ -1041,7 +1047,8 @@ def _one_sided_transfers(rows: list[Transaction], settings: BusinessSettings, ch
 
     sure = [n for n in range(len(rows)) if free(n) and rows[n].account_code in own and bank(rows[n]) in own
             and rows[n].account_code != bank(rows[n])]
-    loose = [n for n in range(len(rows)) if free(n) and rows[n].account_code not in own and bank(rows[n]) in own]
+    loose = [n for n in range(len(rows)) if free(n) and not rows[n].account_chosen
+             and rows[n].account_code not in own and bank(rows[n]) in own]
     pairs = sorted((abs(rows[s].date - rows[k].date), rows[s].date, s, k) for s in sure for k in loose
                    if bank(rows[k]) == rows[s].account_code and rows[k].direction != rows[s].direction
                    and rows[k].gross == rows[s].gross and abs(rows[s].date - rows[k].date) <= TRANSFER_DAYS
@@ -1067,6 +1074,41 @@ def _one_sided_transfers(rows: list[Transaction], settings: BusinessSettings, ch
         else:
             changes[k]["issues"] = rows[k].issues + [issue("transfer", f"{recoded} {other}", "info", related=[out])]
     return found
+
+
+def _remembered(rows: list[Transaction], settings: BusinessSettings, paired: set[int]) -> list[Transaction]:
+    """The rows, each bank or card line that one of the client's memories matches (the most specific, memory.pick)
+    coded as it says, checked again, and taken as a person's choice, so the HMRC, shares, VAT and transfer rules after
+    it leave it alone. It runs once the transfers both statements show are paired (paired), so a memory about who a
+    payee is never pulls a real transfer out of its pair. A line a person coded stays as it is, as does one in a closed
+    year or one not booked (a copy another statement already has). Nothing is written to the row: once the memory is
+    forgotten, the line is as read again."""
+    out = list(rows)
+    for n, tx in enumerate(rows):
+        if (n in paired or tx.document_type != "statement" or tx.account_chosen or not booked_line(tx)
+                or (settings.closed_until and tx.date and tx.date <= settings.closed_until)):
+            continue
+        found = memory.pick(settings.memories, tx)
+        if found is None:
+            continue
+        # The account is now the memory's, not the reader's: what the reader said of an account it couldn't find no
+        # longer holds.
+        kept = [i for i in tx.issues if i.code not in ("account_not_recognised", "account_unclear")]
+        checked = normalise(tx.model_copy(update={"account_code": found.account_code, "account_chosen": True,
+                                                  "issues": kept}), settings)
+        out[n] = checked.model_copy(update={"remembered_by": found.id, "issues": checked.issues + [
+            issue("remembered", _as_remembered(found), "info")]})
+    return out
+
+
+def _as_remembered(found: Memory) -> str:
+    """What a line a memory coded says: when the memory was made, what it matches and where it codes it ("Coded as you
+    said on 12 Nov 2026: TROOLI → Telephone and Internet.")."""
+    words = " and ".join(found.words)
+    what = (f"{found.payee.upper()} mentioning {words}" if found.payee and words
+            else found.payee.upper() if found.payee else f"lines mentioning {words}")
+    made = dt.date.fromisoformat(found.made_at[:10])
+    return f"Coded as you said on {long_date(made)}: {what} → {BY_CODE[found.account_code].name}."
 
 
 def _without_payroll(rows: list[Transaction]) -> list[Transaction]:
