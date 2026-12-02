@@ -1366,6 +1366,19 @@ def test_a_card_number_doesnt_name_an_account():
     assert ready.account_code == "1240" and not [i for i in ready.issues if i.code == "named_account"]
 
 
+def test_a_line_naming_an_account_whose_statement_doesnt_show_it_says_what_it_names():
+    # The current account's statement shows money coming in, but not this advance: held, and the question says what
+    # the line names, not what the model read it as.
+    advance = _line("1202", "out", "16000.00", dt.date(2023, 4, 3), "1210", "adv", ADVANCE)
+    sale = _line("1200", "in", "250.00", dt.date(2023, 4, 3), "4000", "sale", "WORLDPAY 0304 14846223")
+    ready = {tx.document_ref: tx for tx in normalise_and_match([advance, sale], GREEN_COURIER)}
+    assert ready["adv"].account_code == "9998"
+    found = only_issue(ready["adv"], "transfer_unmatched")
+    assert (found.severity, found.message) == (
+        "warning", "The line names the account number 40332209 of Bank Current Account, but no Bank Current Account "
+                   "statement shows it coming in: where did it go? Held in Suspense until that is known.")
+
+
 # ─── A transfer read as to or from the wrong one of the client's accounts ───────
 
 # Green Courier's two current accounts (1200, 1201) and its invoice-finance account (1202), each statement in.
@@ -2625,6 +2638,55 @@ def test_a_payment_to_hmrc_shipley_read_as_paye_pays_the_corporation_tax_it_fits
     assert small.account_code == "2210" and not [i for i in small.issues if i.code.startswith("hmrc")]   # fits neither
 
 
+# Green Courier pays HMRC by direct debit, a reference its bank's export spoilt: nothing on the line says which tax.
+NDDS = "HMRC NDDS 1.07416e+17"
+
+
+def test_an_hmrc_payment_naming_no_tax_is_asked_about():
+    # The model booked 14 of them (£106k) mostly to PAYE; the accountant had them as VAT and corporation tax.
+    [ready] = normalise_and_match([_hmrc("8411.37", NDDS, "2210")], HELPER_SETTINGS)
+    assert ready.account_code == "9998"
+    found = only_issue(ready, "hmrc_which_tax")
+    assert (found.severity, found.message) == (
+        "warning", "Read as PAYE and National Insurance, but the line doesn't say which of HMRC's taxes it pays: VAT, "
+                   "corporation tax or PAYE? Held in Suspense until that is known.")
+
+
+def test_an_hmrc_payment_naming_no_tax_that_the_owed_tax_pins_is_booked_there():
+    settings = HELPER_SETTINGS.model_copy(update={"taxes_owed_at_start": {"2202": Decimal("15046.82"),
+                                                                          "2320": Decimal("44000.98")}})
+    [ready] = normalise_and_match([_hmrc("15046.82", NDDS, "2210")], settings)
+    assert ready.account_code == "2202"
+    found = only_issue(ready, "hmrc_account")
+    assert (found.severity, found.message) == (
+        "info", "Recoded from PAYE and National Insurance to VAT Liability: the line doesn't say which of HMRC's taxes "
+                "it pays, and £15,046.82 of VAT Liability was owed when the year began.")
+    [already] = normalise_and_match([_hmrc("15046.82", NDDS, "2202")], settings)   # read as the tax it pins
+    assert already.account_code == "2202"
+    assert only_issue(already, "hmrc_account").message.startswith("Booked to VAT Liability: the line doesn't say")
+
+
+def test_an_hmrc_payment_naming_no_tax_isnt_asked_about_vat_the_client_doesnt_pay():
+    # A client that isn't VAT registered pays HMRC corporation tax or PAYE; one read as VAT is asked as W12 asks.
+    settings = HELPER_SETTINGS.model_copy(update={"vat_registered": False})
+    [ready] = normalise_and_match([_hmrc("8411.37", NDDS, "2210")], settings)
+    assert ready.account_code == "9998" and only_issue(ready, "hmrc_which_tax").message == (
+        "Read as PAYE and National Insurance, but the line doesn't say which of HMRC's taxes it pays: corporation tax "
+        "or PAYE? Held in Suspense until that is known.")
+    [vat] = normalise_and_match([_hmrc("8411.37", NDDS, "2202")], settings)
+    assert vat.account_code == "9998" and only_issue(vat, "not_vat_registered").severity == "warning"
+    assert not [i for i in vat.issues if i.code == "hmrc_which_tax"]
+
+
+@pytest.mark.parametrize("text, account", [("HMRC VAT 123456789", "2202"), ("HMRC PAYE 0624", "2210"),
+                                           ("HMRC NIC", "2210"), ("HMRC COTAX", "2320"),
+                                           ("HMRC CORPORATION TAX", "2320"),
+                                           ("HMRC NDDS 1234567890A00101A", "2320")])   # its payment reference
+def test_an_hmrc_payment_naming_its_tax_is_left_as_read(text, account):
+    [ready] = normalise_and_match([_hmrc("2000.00", text, account)], HELPER_SETTINGS)
+    assert ready.account_code == account and not [i for i in ready.issues if i.code.startswith("hmrc")]
+
+
 # Green Courier's current account and card, as the client names them.
 ONECARD = BANK_AND_CARD.model_copy(update={"bank_names": {"1200": "NatWest current 40332209",
                                                          "1240": "NatWest OneCard credit card"}})
@@ -2680,6 +2742,26 @@ def test_a_card_whose_statement_shows_repayments_still_asks_about_one_it_lacks(a
     ready = {tx.document_ref: tx for tx in normalise_and_match([*_onecard(), paid], ONECARD)}
     assert ready["r"].account_code == "9998"   # though it names the card
     assert only_issue(ready["r"], "transfer_unmatched").severity == "warning"
+
+
+@pytest.mark.parametrize("card, description", [("Barclaycard", "BARCLAYCARD MERCHANT SERVICES"),
+                                               ("NatWest credit card", "NATWEST LOAN 00123456")])
+def test_a_line_worded_as_a_fee_or_a_loan_doesnt_name_the_card(card, description):
+    # A card's bank sells merchant services and loans too: a line worded as one isn't the card's repayment, though
+    # it holds the card's name, and is asked about.
+    settings = ONECARD.model_copy(update={"bank_names": {"1200": "Current account", "1240": card}})
+    fee = _line("1200", "out", "42.50", dt.date(2023, 5, 19), "1240", "fee", description)
+    ready = {tx.document_ref: tx for tx in normalise_and_match([*_onecard(), fee], settings)}
+    assert ready["fee"].account_code == "9998" and only_issue(ready["fee"], "transfer_unmatched").severity == "warning"
+
+
+def test_a_line_holding_the_cards_number_names_it():
+    # A card whose name holds only the words any card's has is named by the account number its name holds.
+    settings = ONECARD.model_copy(update={"bank_names": {"1200": "Current account", "1240": "Credit card 55695100"},
+                                          "bank_numbers": {"1240": ("55695100",)}})
+    repay = _line("1200", "out", "5000.00", dt.date(2023, 5, 20), "1240", "r", "CARD REPAYMENT 55695100")
+    ready = {tx.document_ref: tx for tx in normalise_and_match([*_onecard()[:2], repay], settings)}
+    assert ready["r"].account_code == "1240" and not [i for i in ready["r"].issues if i.code == "transfer_unmatched"]
 
 
 # ─── The client's coding memories ──────────────────────────────────────────────

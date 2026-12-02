@@ -682,6 +682,9 @@ _VAT_ACCOUNTS = ("2200", "2201", "2202")
 # HMRC's accounts that take corporation tax and PAYE, never VAT (which goes to "HMRC VAT"), and PAYE's own office.
 _NOT_VAT = re.compile(r"\b(shipley|cumbernauld|accounts? of(fice)?)\b", re.I)
 _ACCOUNTS_OFFICE = re.compile(r"\baccounts? of(fice)?\b", re.I)
+# What says which of HMRC's taxes a payment is: the tax's name, or one of the offices above.
+_NAMES_TAX = re.compile(r"\b(vat|paye|nics?|ni|national insurance|corporation tax|ct|cotax|self[- ]?assessment|sa|"
+                        r"shipley|cumbernauld|accounts? of(fice)?)\b", re.I)
 
 
 def _owed_near(gross: Decimal, owed: Decimal) -> bool:
@@ -693,38 +696,53 @@ def _hmrc_accounts(rows: list[Transaction], settings: BusinessSettings) -> list[
     """The rows, each payment to an account of HMRC's that takes no VAT (HMRC Shipley or Cumbernauld, its Accounts
     Office) read as one of HMRC's taxes recoded by what the evidence says, whatever the model guessed: to PAYE when it
     went to the Accounts Office; to the corporation tax or PAYE owed when the first year began when it is about that
-    much and only one of them fits; read as VAT and fitting neither, held in Suspense and asked about. A line a person
-    coded or linked, or one a payment reference already settled, stays as it is."""
+    much and only one of them fits; read as VAT and fitting neither, held in Suspense and asked about. And each
+    payment to HMRC whose words name neither a tax nor one of those offices, read as VAT, corporation tax or PAYE: the
+    model's tax is a guess, so it is booked to the one of the three owed when the first year began that it is about,
+    when only one fits, and otherwise held in Suspense and asked which it pays. Green Courier pays HMRC by direct
+    debit, "HMRC NDDS" and a reference its bank's export spoilt ("1.07416e+17"): the model booked 13 of them
+    (£99,139.21) to PAYE, one to VAT and one to corporation tax, and the accountant had the 13 as VAT and corporation
+    tax. VAT is one of the three only on a day the client is VAT registered; one read as VAT on another day is
+    _no_vat_unregistered's. A line a person coded or linked, or one whose payment reference says which tax it is
+    (_hmrc_references), stays as it is."""
     out = list(rows)
+    owed = settings.taxes_owed_at_start
     for n, tx in enumerate(rows):
         text = f"{tx.description or ''} {tx.counterparty or ''}"
+        unnamed = not _NAMES_TAX.search(text)   # nothing on the line says which tax
+        # The taxes it may pay: corporation tax or PAYE, and VAT too when nothing on the line says otherwise and the
+        # client was VAT registered then.
+        taxes = ((VAT_LIABILITY,) if unnamed and registered_on(settings, tx.date) else ()) + (CORPORATION_TAX, PAYE)
         if (tx.document_type != "statement" or tx.direction != Direction.OUT or tx.account_chosen or tx.link
-                or "hmrc" not in text.lower() or not _NOT_VAT.search(text)
-                or tx.account_code not in (VAT_LIABILITY, CORPORATION_TAX, PAYE)
-                or any(i.code == "hmrc_reference" for i in tx.issues)):
+                or "hmrc" not in text.lower() or not (unnamed or _NOT_VAT.search(text))
+                or tx.account_code not in (taxes if unnamed else (VAT_LIABILITY, CORPORATION_TAX, PAYE))
+                or any(pattern.search(text) for pattern, _, _ in _HMRC_REFERENCES)):
             continue
         if _ACCOUNTS_OFFICE.search(text):
             code, why = PAYE, "HMRC's Accounts Office takes PAYE"
         else:
-            fits = [c for c in (CORPORATION_TAX, PAYE) if c in settings.taxes_owed_at_start
-                    and _owed_near(tx.gross, settings.taxes_owed_at_start[c])]
+            fits = [c for c in taxes if c in owed and _owed_near(tx.gross, owed[c])]
             code = fits[0] if len(fits) == 1 else None
-            why = (f"HMRC Shipley and Cumbernauld take no VAT, and £{settings.taxes_owed_at_start[code]:,.2f} of "
-                   f"{BY_CODE[code].name} was owed when the year began" if code else "")
-        if code == tx.account_code or (code is None and tx.account_code != VAT_LIABILITY):
+            said = ("the line doesn't say which of HMRC's taxes it pays" if unnamed else
+                    "HMRC Shipley and Cumbernauld take no VAT")
+            why = f"{said}, and £{owed[code]:,.2f} of {BY_CODE[code].name} was owed when the year began" if code else ""
+        if not unnamed and (code == tx.account_code or (code is None and tx.account_code != VAT_LIABILITY)):
             continue   # already right, or read as corporation tax or PAYE with nothing to say otherwise
         was = BY_CODE.get(tx.account_code)
+        read = was.name if was else tx.account_code
         if code is None:
             checked = normalise(tx.model_copy(update={"account_code": SUSPENSE}), settings)
             out[n] = checked.model_copy(update={"issues": checked.issues + [issue(
-                "hmrc_which_tax", f"Read as {was.name if was else tx.account_code}, but HMRC Shipley and Cumbernauld "
-                                  "take no VAT: which tax is it, corporation tax or PAYE? Held in Suspense until "
-                                  "that is known.", "warning")]})
+                "hmrc_which_tax", f"Read as {read}, but the line doesn't say which of HMRC's taxes it pays: "
+                                  f"{'VAT, ' if VAT_LIABILITY in taxes else ''}corporation tax or PAYE? Held in "
+                                  "Suspense until that is known." if unnamed else
+                                  f"Read as {read}, but HMRC Shipley and Cumbernauld take no VAT: which tax is it, "
+                                  "corporation tax or PAYE? Held in Suspense until that is known.", "warning")]})
             continue
         checked = normalise(tx.model_copy(update={"account_code": code}), settings)
+        moved = f"Recoded from {read} to" if code != tx.account_code else "Booked to"   # the guess may be right
         out[n] = checked.model_copy(update={"issues": checked.issues + [issue(
-            "hmrc_account", f"Recoded from {was.name if was else tx.account_code} to {BY_CODE[code].name}: {why}.",
-            "info")]})
+            "hmrc_account", f"{moved} {BY_CODE[code].name}: {why}.", "info")]})
     return out
 
 
@@ -1047,7 +1065,8 @@ def _unmatched_transfers(rows: list[Transaction], settings: BusinessSettings, ch
     sheet lists 20 refunds and none of the 12 repayments its current account made, which had all gone to Suspense. But
     a line the model coded to a card whose statement shows no repayment needn't be one, so it stays a transfer only
     when it names the card (_names_card): Green Courier's "NATWEST ONECARD" lines, not the 11 American Express merchant
-    fees the model coded to its OneCard. A line whose account a person chose stays as it is."""
+    fees the model coded to its OneCard. A line that names that account's number (_named_accounts) is asked about by
+    the number it names, not as a reading of the model's. A line whose account a person chose stays as it is."""
     own = set(settings.bank_accounts)
     unshown = _unshown(rows, settings)
 
@@ -1061,10 +1080,13 @@ def _unmatched_transfers(rows: list[Transaction], settings: BusinessSettings, ch
         if not unshown(tx):   # the other account's statements can't say the money didn't move
             continue
         other = BY_CODE[tx.account_code].name
-        said = (f"Read as paid in from {other}, but no {other} statement shows it going out: who paid it? Held in "
-                "Suspense until that is known." if tx.direction == Direction.IN else
-                f"Read as paid to {other}, but no {other} statement shows it coming in: where did it go? Held in "
-                "Suspense until that is known.")
+        named = _numbers_named(tx, settings).get(tx.account_code)   # the line's own record of where the money went
+        read = (f"The line names the account number {min(named)} of {other}" if named else
+                f"Read as paid in from {other}" if tx.direction == Direction.IN else f"Read as paid to {other}")
+        said = (f"{read}, but no {other} statement shows it going out: who paid it? Held in Suspense until that is "
+                "known." if tx.direction == Direction.IN else
+                f"{read}, but no {other} statement shows it coming in: where did it go? Held in Suspense until that "
+                "is known.")
         rows[n] = normalise(tx.model_copy(update={"account_code": SUSPENSE}), settings)
         changes[n]["issues"] = rows[n].issues + [issue("transfer_unmatched", said, "warning")]
 
@@ -1087,20 +1109,26 @@ def _unshown(rows: list[Transaction], settings: BusinessSettings) -> Callable[[T
 
     def unshown(tx: Transaction) -> bool:
         if tx.account_code in CARDS and tx.direction == Direction.OUT and tx.account_code in statements:
-            return tx.account_code in repaid or not _names_card(tx, settings.bank_names.get(tx.account_code))
+            return tx.account_code in repaid or not _names_card(tx, settings, tx.account_code)
         return (tx.account_code, Direction.OUT if tx.direction == Direction.IN else Direction.IN) in shown
     return unshown
 
 
 _ANY_CARD = {"credit", "card", "account", "business", "company", "the"}   # words any card's name may hold
+# Words of what else a card's bank sells: a line worded so is never the card's repayment, whatever name it holds.
+_NOT_THE_CARD = {"merchant", "loan", "fee", "fees", "charge", "charges", "commission", "terminal", "rental"}
 
 
-def _names_card(tx: Transaction, name: Optional[str]) -> bool:
-    """Whether the line names the card: its words hold every word of the card's name (the client's) but those any
-    card's name may hold and numbers. "NATWEST ONECARD 5569510000000000" names "NatWest OneCard credit card"; nothing
-    names a card called "Credit card"."""
-    wanted = {w for w in memory.line_tokens(name) if w not in _ANY_CARD and not w.isdigit()}
-    return bool(wanted) and wanted <= set(memory.line_tokens(tx.description) + memory.line_tokens(tx.counterparty))
+def _names_card(tx: Transaction, settings: BusinessSettings, code: str) -> bool:
+    """Whether the line names the client's card: its words hold one of the account numbers the card's name holds
+    (bank_numbers), or every word of that name but those any card's name may hold and numbers. "NATWEST ONECARD
+    5569510000000000" names "NatWest OneCard credit card"; nothing but a number names a card called "Credit card". A
+    line worded as merchant services, a loan, a fee, a charge, a commission or terminal rental names no card: the
+    card's bank sells those too ("BARCLAYCARD MERCHANT SERVICES" isn't a repayment of a card called "Barclaycard")."""
+    words = set(memory.line_tokens(tx.description) + memory.line_tokens(tx.counterparty))
+    wanted = {w for w in memory.line_tokens(settings.bank_names.get(code)) if w not in _ANY_CARD and not w.isdigit()}
+    return not words & _NOT_THE_CARD and (bool(words.intersection(settings.bank_numbers.get(code, ())))
+                                          or (bool(wanted) and wanted <= words))
 
 
 def _one_sided_transfers(rows: list[Transaction], settings: BusinessSettings, changes: list[dict],
