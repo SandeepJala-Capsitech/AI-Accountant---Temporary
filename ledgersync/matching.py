@@ -1106,11 +1106,8 @@ def _remembered(rows: list[Transaction], settings: BusinessSettings, paired: set
 def _as_remembered(found: Memory) -> str:
     """What a line a memory coded says: when the memory was made, what it matches and where it codes it ("Coded as you
     said on 12 Nov 2026: TROOLI → Telephone and Internet.")."""
-    words = " and ".join(found.words)
-    what = (f"{found.payee.upper()} mentioning {words}" if found.payee and words
-            else found.payee.upper() if found.payee else f"lines mentioning {words}")
     made = dt.date.fromisoformat(found.made_at[:10])
-    return f"Coded as you said on {long_date(made)}: {what} → {BY_CODE[found.account_code].name}."
+    return f"Coded as you said on {long_date(made)}: {memory.describe(found)} → {BY_CODE[found.account_code].name}."
 
 
 def _without_payroll(rows: list[Transaction]) -> list[Transaction]:

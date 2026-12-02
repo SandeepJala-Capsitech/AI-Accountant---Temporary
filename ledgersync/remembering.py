@@ -1,0 +1,158 @@
+"""Remembering a coding, as the pages and the chat offer it: what "Always" would do after a person codes a bank or card
+line (the offer), the client's memory list for a year, and making and forgetting a memory. Matching applies the
+memories (matching._remembered); this works out what they do, and keeps them."""
+from __future__ import annotations
+
+import datetime as dt
+from collections import Counter
+from typing import Iterable, Optional, Sequence
+
+from . import books, ledger, matching, memory, payees
+from .accounts import BY_CODE
+from .errors import InvalidInput, NotFound
+from .models import BusinessSettings, Memory, MemoryDraft, MemoryView, RememberOffer, Transaction
+from .store_mongo import MongoStore
+
+NO_PAYEE = "This line names no payee, so only words can be remembered."
+MAX_CHOICES = 3   # the narrower rules an offer suggests
+# The memory an offer tries before it is made: an id no memory has, and newer than every memory kept, as the one
+# being made is, so it wins over another memory as narrow as it (memory.pick).
+_TRIED, _NEWEST = -1, "9999-12-31T23:59:59+00:00"
+
+
+def words_of(words: Iterable[str]) -> tuple[str, ...]:
+    """Words as a memory keeps them and memory.check takes them: lower case, without the spaces around them; those
+    left empty are dropped."""
+    return tuple(w for w in (w.strip().lower() for w in words) if w)
+
+
+def _account_name(code: str) -> str:
+    found = BY_CODE.get(code)
+    return found.name if found else code
+
+
+def summary(verb: str, m: Memory) -> str:
+    """The change log's line for a memory made or forgotten: "Remembered: TROOLI → Telephone and Internet"."""
+    return f"{verb}: {memory.describe(m)} → {_account_name(m.account_code)}"
+
+
+def _open(tx: Transaction, settings: BusinessSettings) -> bool:
+    """Whether the line is in an open year: dated after the client's last closed year, or not dated."""
+    return not (settings.closed_until and tx.date and tx.date <= settings.closed_until)
+
+
+def _codable(tx: Transaction, settings: BusinessSettings) -> bool:
+    """Whether a memory could code the line, but for a person's choice: a booked bank or card line of an open year,
+    and not the cash a till client's summaries move to the bank (as matching._remembered)."""
+    return (tx.document_type == "statement" and matching.booked_line(tx) and _open(tx, settings)
+            and not any(i.code == "till_takings" for i in tx.issues))
+
+
+def _persons(tx: Transaction) -> bool:
+    """Whether a person coded the line: chosen, and not by a memory."""
+    return tx.account_chosen and tx.remembered_by is None
+
+
+def view(m: Memory, rows: Sequence[Transaction], settings: BusinessSettings) -> MemoryView:
+    """The memory as the list shows it, worked out over the rows (matched, with the client's memories): the lines it
+    codes, the client's other memories that match one of them, and, while it applies, the lines it matches that a
+    person coded to another account."""
+    coded = [tx for tx in rows if tx.remembered_by == m.id]
+    overlaps = sorted({o.id for o in settings.memories if o.id != m.id for tx in coded if memory.matches(o, tx)})
+    overridden = 0 if m.forgotten_at else sum(
+        1 for tx in rows if _persons(tx) and _codable(tx, settings) and memory.matches(m, tx)
+        and tx.account_code != m.account_code)
+    return MemoryView(**m.model_dump(), description=memory.describe(m), account_name=_account_name(m.account_code),
+                      lines=len(coded), overlaps=overlaps, overridden=overridden)
+
+
+def views(store: MongoStore, client_id: int, year_start: dt.date) -> list[MemoryView]:
+    """The client's memories as its memory list shows them for the year, counted over the year's rows: those that
+    apply first, then those forgotten, the newest first in each. NotFound for a client or a year that isn't there."""
+    built = books.ledger(store, client_id, year_start)
+    settings = ledger.settings_for(built.client)
+    kept = sorted(built.client.memories, key=lambda m: (m.forgotten_at is not None, -m.id))
+    return [view(m, built.transactions, settings) for m in kept]
+
+
+def _choices(row: Transaction, rows: Sequence[Transaction], payee: str, account_code: str,
+             settings: BusinessSettings) -> list[list[str]]:
+    """The words of the row that tell its payee's open-year lines apart (all the open-year lines, for a row with no
+    payee): held by some of them but not all, and not the payee's own words or a statement's usual noise ("faster",
+    "payment"). At most MAX_CHOICES, those more lines hold first: each a narrower rule that still codes the row."""
+    lines = [tx for tx in rows if tx.document_type == "statement" and matching.booked_line(tx) and _open(tx, settings)]
+    if payee:
+        plain = Memory(payee=payee, account_code=account_code, how="correction", id=_TRIED, made_at=_NEWEST)
+        lines = [tx for tx in lines if memory.matches(plain, tx)]
+    own = memory.choice_words(row.description) - set(payee.split()) - matching._IGNORED
+    held = Counter(w for tx in lines for w in memory.choice_words(tx.description) & own)
+    ranked = sorted((w for w, n in held.items() if n < len(lines)), key=lambda w: (-held[w], w))
+    return [[w] for w in ranked[:MAX_CHOICES]]
+
+
+def offer(store: MongoStore, client_id: int, row_id: int, account_code: str,
+          words: tuple[str, ...] = ()) -> RememberOffer:
+    """What "Always" would do for the row coded to account_code, with words to narrow the rule: a memory for the
+    row's payee (or, for a row that names none, a rule on the words alone), tried on all the client's rows. Its lines
+    are the client's other open-year lines it would recode: those it would code (not a person's, a transfer both
+    statements show, or a till's cash) that aren't on that account already. NotFound for an unknown client or row;
+    InvalidInput for a row that isn't a bank or card line, or an account or words that can't be remembered."""
+    b = books._books(store, client_id)
+    k = next((n for n, row in enumerate(b.stored) if row.id == row_id), None)
+    if k is None:
+        raise NotFound("That row was not found.")
+    settings = b.settings
+    rows, _ = books._matched(b, settings)
+    row = rows[k]
+    if row.document_type != "statement":
+        raise InvalidInput("Only a bank or card line's account can be remembered.")
+    words = words_of(words)
+    key = memory.payee_key(row.counterparty)
+    payee = (row.counterparty or "").strip() if key else ""
+    shop = payees.sells_everything(payee) if payee else None
+    refused = (NO_PAYEE if not payee else
+               f"{shop} sells everything, so its lines can only be remembered with words that narrow them."
+               if shop and not words else None)
+    draft = MemoryDraft(payee=payee, words=words, account_code=account_code, how="correction", from_row=row_id)
+    lines, overlaps = 0, []
+    if words or refused is None:   # a rule can be made: a payee rule, or one on the words alone
+        memory.check(draft, settings)
+        tried = Memory(**{**draft.model_dump(), "payee": key if payee else "", "id": _TRIED, "made_at": _NEWEST})
+        after, _ = books._matched(b, settings.model_copy(update={"memories": (*settings.memories, tried)}))
+        recoded = [n for n, tx in enumerate(after)
+                   if n != k and tx.remembered_by == _TRIED and rows[n].account_code != account_code]
+        lines = len(recoded)
+        taken = {rows[n].remembered_by for n in recoded}
+        overlaps = [view(m, rows, settings) for m in settings.memories if m.id in taken]
+    else:
+        memory.check_account(account_code, settings)
+    current: Optional[Memory] = None
+    if row.remembered_by is not None:
+        current = next((m for m in settings.memories if m.id == row.remembered_by), None)
+    elif row.account_chosen and _codable(row, settings):   # a person just coded it otherwise
+        current = memory.pick(settings.memories, row)
+    return RememberOffer(payee=payee, account_code=account_code, account_name=_account_name(account_code),
+                         words_choices=_choices(row, rows, key, account_code, settings), lines=lines,
+                         overlaps=overlaps, refused=refused,
+                         current=view(current, rows, settings) if current else None)
+
+
+def make(store: MongoStore, client_id: int, draft: MemoryDraft) -> Memory:
+    """Keeps the memory once it is checked, its words as words_of has them. ClientArchived for an archived client;
+    InvalidInput for what can't be remembered (memory.check), or when the memory it replaces isn't one that applies;
+    NotFound for an unknown client."""
+    client = store.get_client(client_id)
+    ledger.require_active(client)
+    draft = draft.model_copy(update={"words": words_of(draft.words)})
+    settings = ledger.settings_for(client)
+    memory.check(draft, settings)
+    if draft.replaces is not None and all(m.id != draft.replaces for m in settings.memories):
+        raise InvalidInput("The memory this one replaces was not found, or it is forgotten already.")
+    return store.add_memory(client_id, draft)
+
+
+def forget(store: MongoStore, client_id: int, memory_id: int) -> Memory:
+    """Forgets the memory: kept on the client, applied to nothing. ClientArchived for an archived client; NotFound for
+    an unknown client or memory, or one forgotten already."""
+    ledger.require_active(store.get_client(client_id))
+    return store.forget_memory(client_id, memory_id)

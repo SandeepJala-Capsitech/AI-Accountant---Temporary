@@ -10,14 +10,14 @@ from contextlib import asynccontextmanager
 from typing import Optional
 from urllib.parse import quote
 
-from fastapi import BackgroundTasks, FastAPI, File, Form, Header, Request, UploadFile
+from fastapi import BackgroundTasks, FastAPI, File, Form, Header, Query, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from ledgersync.materiality import Levels
 from ledgersync import (accounts, adapter, auth, books, demo, intake, ledger, ledger_book, pipeline, posting, questions,
-                        resolutions, reviews, undo, upkeep)
+                        remembering, resolutions, reviews, undo, upkeep)
 from ledgersync.agent.tools import AgentDeps, upload_texts
 from ledgersync.agent.chat import AnswerResult, Chat, ChatFile, NewThread, ThreadDetail, ThreadPatch
 from ledgersync.blobs import BlobStore, GridFSBlobStore
@@ -33,7 +33,8 @@ from ledgersync.matching import match
 from ledgersync.models import (AnalysisResult, BankCheck, BusinessSettings, BusinessType, ChangeDraft, ChatThread,
                                Client,
                                ClientFields, ClientPatch, ClientSummary, Decision, InvoiceSummary, Ledger,
-                               LedgerRequest, ManualUpload, VatFigures, OpeningBalances, PostedTrialBalance, Question, ReviewDetail, RowPatch,
+                               LedgerRequest, ManualUpload, Memory, MemoryDraft, MemoryView, VatFigures,
+                               OpeningBalances, PostedTrialBalance, Question, RememberOffer, ReviewDetail, RowPatch,
                                TransactionList, TrialBalance, UploadPatch, Year, YearSummary)
 from ledgersync.questions import Answer
 from ledgersync.store_mongo import MongoStore
@@ -832,6 +833,43 @@ def create_app(settings: Optional[Settings] = None, *, model_client=None, store:
         if asked is None or asked.client_id != client_id:
             raise NotFound("This question was not found.")
         return chat.answer_with_document(client, asked.year_start, question_id, sent_file(file))
+
+    # ─── A client's coding memory (design of 2026-12-02) ────────────────────────
+
+    @app.get("/api/clients/{client_id}/rows/{row_id}/remember", response_model=RememberOffer)
+    def remember_offer(client_id: int, row_id: int, account_code: str, words: Optional[list[str]] = Query(None)):
+        """What "Always" would do for a bank or card line a person coded to account_code, narrowed by words
+        (remembering.offer): asked by the pages after the change, so they can offer Always / Just this once."""
+        return remembering.offer(store, client_id, row_id, account_code, tuple(words or ()))
+
+    @app.get("/api/clients/{client_id}/years/{start}/memories", response_model=list[MemoryView])
+    def year_memories(client_id: int, start: dt.date):
+        return remembering.views(store, client_id, start)
+
+    @app.post("/api/clients/{client_id}/memories", response_model=Memory)
+    def make_memory(client_id: int, draft: MemoryDraft, after: BackgroundTasks,
+                    x_ledgersync: Optional[str] = Header(None)):
+        """Keeps a memory a person asked for; answered once it is saved, then logged, and every open year settled
+        with it (a memory codes lines of all of them, so the change is the whole client's: no year_start). One shared
+        sign-in names no person, so its maker is "user", as the change log has it."""
+        from_our_pages(x_ledgersync)
+        made = remembering.make(store, client_id, draft.model_copy(update={"made_by": "user"}))
+        after.add_task(changed, client_id, "memory_made", remembering.summary("Remembered", made),
+                       row_ids=[made.from_row] if made.from_row is not None else [],
+                       before={"replaces": made.replaces} if made.replaces is not None else None,
+                       after=made.model_dump(mode="json"))
+        return made
+
+    @app.delete("/api/clients/{client_id}/memories/{memory_id}", response_model=Memory)
+    def forget_memory(client_id: int, memory_id: int, after: BackgroundTasks,
+                      x_ledgersync: Optional[str] = Header(None)):
+        """Forgets a memory: its lines go back to the model's coding as every open year is settled again."""
+        from_our_pages(x_ledgersync)
+        gone = remembering.forget(store, client_id, memory_id)
+        after.add_task(changed, client_id, "memory_forgotten", remembering.summary("Forgot", gone),
+                       before=gone.model_dump(mode="json", exclude={"forgotten_at"}),
+                       after={"forgotten_at": gone.forgotten_at})
+        return gone
 
     @app.get("/api/clients/{client_id}/years/{start}/posted-trial-balance", response_model=PostedTrialBalance)
     def posted_trial_balance(client_id: int, start: dt.date):

@@ -54,17 +54,34 @@ def pick(memories: Sequence[Memory], tx: Transaction) -> Optional[Memory]:
     return max(found, key=lambda m: (specificity(m), m.made_at), default=None)
 
 
+def describe(m: MemoryDraft) -> str:
+    """What a memory matches, as people read it: "TROOLI", "D SMALLMAN mentioning roof", "lines mentioning
+    longcroft". The one place that says it: the line a memory codes, the change log and the memory list."""
+    words = " and ".join(m.words)
+    if m.payee and words:
+        return f"{m.payee.upper()} mentioning {words}"
+    return m.payee.upper() if m.payee else f"lines mentioning {words}"
+
+
 def check(draft: MemoryDraft, settings: BusinessSettings) -> None:
     """Refuse what can't be remembered, with a plain sentence: a rule with neither payee nor words (it would code
     every line); an account that isn't in the chart; Suspense; one of the client's own banks or cards, or any bank
     or card account; an owner's account the business type can't use; and a payee that sells everything, unless the
     rule has words to narrow it."""
-    code = draft.account_code
     for word in draft.words:
         if not re.fullmatch(r"[a-z0-9]+", word):
             raise InvalidInput(f"'{word}' can't be a word to match: each is one run of lowercase letters or digits.")
     if not payee_key(draft.payee) and not draft.words:
         raise InvalidInput("A memory needs a payee or some words to match, or it would code every line.")
+    check_account(draft.account_code, settings)
+    shop = payees.sells_everything(draft.payee)
+    if shop and not draft.words:
+        raise InvalidInput(f"{shop} sells everything, so a memory for it needs a word to narrow it, like 'kindle'.")
+
+
+def check_account(code: str, settings: BusinessSettings) -> None:
+    """Refuse an account lines can't be remembered as going to, with a plain sentence: one not in the chart,
+    Suspense, a bank or card account, or an owner's account the business type can't use."""
     if code not in accounts.BY_CODE:
         raise InvalidInput(f"Account {code} is not in the chart of accounts, so it can't be remembered.")
     if code == accounts.SUSPENSE:
@@ -73,6 +90,3 @@ def check(draft: MemoryDraft, settings: BusinessSettings) -> None:
         raise InvalidInput(f"Account {code} is a bank or card account, so lines can't be remembered as going to it.")
     if code in accounts.OWNER_CODES and code not in accounts.owner_codes(settings.business_type, settings.owners):
         raise InvalidInput(f"Account {code} is not one this kind of business can use, so it can't be remembered.")
-    shop = payees.sells_everything(draft.payee)
-    if shop and not draft.words:
-        raise InvalidInput(f"{shop} sells everything, so a memory for it needs a word to narrow it, like 'kindle'.")

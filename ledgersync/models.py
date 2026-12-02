@@ -96,7 +96,7 @@ class MemoryDraft(BaseModel):
     words: tuple[str, ...] = ()                    # lowercase; each the start of a word in the line's description
     direction: Optional[Direction] = None          # None: a line either way
     account_code: str
-    made_by: str
+    made_by: str = "user"                          # who made it, as the change log names its actor
     how: Literal["correction", "question", "chat", "by_hand", "imported"]
     from_row: Optional[int] = None                 # the row whose correction it came from
     replaces: Optional[int] = None                 # the memory this one takes the place of
@@ -107,6 +107,32 @@ class Memory(MemoryDraft):
     id: int
     made_at: str                                   # ISO
     forgotten_at: Optional[str] = None             # set when a person forgets it: kept, but no longer applied
+
+
+class MemoryView(Memory):
+    """A memory as the client's memory list shows it, for a year: what it matches and the account's name, how many of
+    the year's lines it codes, the other memories that match a line it codes (the most specific wins: memory.pick),
+    and how many of the year's lines it matches a person coded to another account (from 2, "often overridden")."""
+    description: str                               # what it matches: memory.describe ("TROOLI", "lines mentioning x")
+    account_name: str
+    lines: int = 0                                 # the year's rows it codes (remembered_by is its id)
+    overlaps: list[int] = Field(default_factory=list)
+    overridden: int = 0
+
+
+class RememberOffer(BaseModel):
+    """What the pages offer after a person codes a bank or card line: "Always code TROOLI LTD lines to Telephone and
+    Internet?", with how many of the client's other open-year lines it would recode, the words that tell the payee's
+    lines apart (a narrower rule), the memories whose lines it would recode, why a payee rule can't be made (then
+    only words can), and the memory that codes the row now ("Update the memory / Just this line")."""
+    payee: str                                     # as written on the row; "" when it names none
+    account_code: str
+    account_name: str
+    words_choices: list[list[str]] = Field(default_factory=list)   # [["roof"]]: empty when its lines read alike
+    lines: int = 0                                 # the client's other open-year lines the memory would recode
+    overlaps: list[MemoryView] = Field(default_factory=list)
+    refused: Optional[str] = None                  # why no payee rule can be made: no payee, or a shop that sells all
+    current: Optional[MemoryView] = None           # the memory that codes the row now, or would but for a person
 
 
 class BusinessSettings(BaseModel):
@@ -788,7 +814,8 @@ class Decision(DecisionDraft):
 ChangeKind = Literal["upload_read", "upload_removed", "upload_bank_changed", "row_edited", "row_added",
                      "row_removed", "row_linked", "row_included", "rows_apart", "row_reverted", "client_changed",
                      "opening_balances_changed", "question_answered", "decision", "year_reopened", "year_closed",
-                     "decision_undone", "decision_applied", "question_closed", "question_offered"]
+                     "decision_undone", "decision_applied", "question_closed", "question_offered", "memory_made",
+                     "memory_forgotten"]
 
 
 class ChangeDraft(BaseModel):
