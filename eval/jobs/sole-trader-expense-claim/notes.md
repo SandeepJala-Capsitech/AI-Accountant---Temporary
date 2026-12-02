@@ -185,3 +185,19 @@ more with no document is held in 9998 Suspense; a line under £50 is booked (a b
 
 Unchanged: 7400 (18.00 NCP + 32.00 taxi), 7406, 7403, 7501, 7502, 7504, 8205 (all lines under £50, or claim lines under
 £50 each) and 3260 (Drawings: Etsy, Selfridges and the penalty charge are not covered by the rules).
+
+## Booked without its document (1 Dec 2026)
+
+The user's ruling of 1 Dec 2026, after the accountants' workbooks run: a cost is never held out of the profit and loss
+for want of paper. A bank line of £50 or more with no document is booked to its account with no VAT reclaimed, and its
+receipt or invoice (over £250, a VAT-registered client's full VAT invoice) is still asked for.
+
+| Account | 4 Nov | Now | Rule |
+|---|---|---|---|
+| 0030 Office Equipment | 0.00 (held in 9998) | 549.00 | Booked to its account with no VAT reclaimed; the document is still asked for. |
+| 0040 Furniture and Fixtures | 0.00 (held in 9998) | 120.00 | Booked to its account with no VAT reclaimed; the document is still asked for. |
+| 7300 Fuel and Oil | 0.00 (held in 9998) | 61.05 | Booked to its account with no VAT reclaimed; the document is still asked for. |
+| 7402 Hotels | 0.00 (held in 9998) | 94.00 | Booked to its account with no VAT reclaimed; the document is still asked for. |
+| 7800 Repairs and Renewals | 0.00 (held in 9998) | 86.30 | Booked to its account with no VAT reclaimed; the document is still asked for. |
+| 8201 Subscriptions and Software | 0.00 (held in 9998) | 210.99 | Booked to its account with no VAT reclaimed; the document is still asked for. |
+| 9998 Suspense | | none | Nothing is held there now. |

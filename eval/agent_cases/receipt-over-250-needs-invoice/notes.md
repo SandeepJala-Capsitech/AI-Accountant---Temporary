@@ -87,3 +87,10 @@ Nothing. `evidence_rules` holds the receipt over £250, and books and reclaims a
    over a year.
 2. **The whole £499.00 waits in Suspense, not the net.** The spec says no part of it is booked as a cost until the
    invoice arrives.
+
+## Booked without its document (1 Dec 2026)
+
+The user's ruling of 1 Dec 2026, after the accountants' workbooks run: a cost is never held out of the profit and loss
+for want of paper. A bank line of £50 or more with no document (or a receipt over £250 that isn't a full VAT invoice)
+is booked to its account with no VAT reclaimed, and the document is still asked for: the questions below are the same.
+The Lenovo laptop's £499.00 is on 0030 Office Equipment, its VAT in the cost until the VAT invoice comes, not in 9998.

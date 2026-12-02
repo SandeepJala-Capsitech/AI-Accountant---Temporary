@@ -98,3 +98,14 @@ From 4 Nov 2026 the site's trial balance applies the document rules (`ledgersync
 
 The invoice (I1) is a document, so it books and reclaims its VAT as before; S2 pays it, so it is not a purchase of its
 own; S3 (£8.00 bank charges) is under £50 and is booked.
+
+## Booked without its document (1 Dec 2026)
+
+The user's ruling of 1 Dec 2026, after the accountants' workbooks run: a cost is never held out of the profit and loss
+for want of paper. A bank line of £50 or more with no document is booked to its account with no VAT reclaimed, and its
+receipt or invoice (over £250, a VAT-registered client's full VAT invoice) is still asked for.
+
+| Account | 4 Nov | Now | Rule |
+|---|---|---|---|
+| 7200 Electricity | 0.00 (held in 9998) | 86.40 | Booked to its account with no VAT reclaimed; the document is still asked for. |
+| 9998 Suspense | | none | Nothing is held there now. |

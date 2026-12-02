@@ -9,6 +9,7 @@ import time
 from pathlib import Path
 
 import pytest
+from decimal import Decimal
 from agent_fakes import ScriptedChatModel, call, say
 from fakes import FakeModel, transactions_json
 from fastapi.testclient import TestClient
@@ -253,13 +254,12 @@ def test_a_review_result_holds_its_questions_and_posting(make, client_id):
 
     result = result_of(send(api, thread["id"], "Review October.", STATEMENT))
 
-    [held] = result["trial_balance"]["suspense"]
-    assert (held["gross"], held["needs"]) == ("240.00", "receipt_or_invoice")
+    # booked to its account with no VAT reclaimed, its invoice asked for (the user's ruling, 1 Dec 2026)
+    assert result["trial_balance"]["suspense"] == []
     [question] = result["questions"]
-    assert (question["kind"], question["status"], question["row_ids"]) == ("receipt_or_invoice", "open",
-                                                                          [held["row_id"]])
+    assert (question["kind"], question["status"], len(question["row_ids"])) == ("receipt_or_invoice", "open", 1)
     assert question["text"] == "Can you upload the receipt or invoice?"
-    assert net(result, "9998") == "240.00" and net(result, "1200") == "-240.00"
+    assert (net(result, "7500"), net(result, "9998"), net(result, "1200")) == ("240.00", "0.00", "-240.00")
     assert result["trial_balance"]["is_balanced"]
     assert result["post"]["batch_id"] and result["post"]["problems"] == []
     assert result["sorted"] == []
@@ -318,7 +318,7 @@ def test_without_the_openrouter_key_a_turn_says_the_model_is_unavailable(mongo_s
     [error] = [data for kind, data in events if kind == "error"]
     assert error["code"] == "model_unavailable" and "OPENROUTER_API_KEY" in error["message"]
     assert [kind for kind, _ in events][-2:] == ["result", "done"]   # the file was read, and the year posted
-    assert result_of(events)["trial_balance"]["suspense"][0]["gross"] == "240.00"
+    assert net(result_of(events), "7500") == "240.00"
     assert detail["messages"][0]["text"] == "Review October."   # kept, for when the model is back
 
 
@@ -544,12 +544,12 @@ def test_upload_answer_moves_out_of_suspense(make, client_id):
     assert answered["post"]["batch_id"]
 
 
-@pytest.mark.parametrize("who, total, file", [
-    ("Acme Print Ltd", 240.0, "acme-invoice-A-17.txt"),           # another payee sharing a trade word
-    ("Acme Print Ltd", 200.0, "acme-invoice-A-17.txt"),           # and another total
-    ("Brightline Print Ltd", 200.0, "brightline-invoice-BP-2199.txt"),   # the payee, but another total
+@pytest.mark.parametrize("who, total, file, may_pay", [
+    ("Acme Print Ltd", 240.0, "acme-invoice-A-17.txt", True),           # another payee sharing a trade word
+    ("Acme Print Ltd", 200.0, "acme-invoice-A-17.txt", True),           # and another total: still a possible payment
+    ("Brightline Print Ltd", 200.0, "brightline-invoice-BP-2199.txt", False),   # the payee, another total: it pays it
 ])
-def test_upload_that_does_not_fit_says_why(make, client_id, who, total, file):
+def test_upload_that_does_not_fit_says_why(make, client_id, who, total, file, may_pay):
     api, thread, question = held_payment(make, client_id, transactions_json(other_invoice(who, total, "A-17")))
 
     uploaded = api.post(f"/api/chat/threads/{thread['id']}/questions/{question['id']}/document",
@@ -561,7 +561,10 @@ def test_upload_that_does_not_fit_says_why(make, client_id, who, total, file):
     assert answered["question"]["why"] == (
         f"Read {file}, but it doesn't match: {who}, £{total:.2f} against Brightline Print, £240.00. "
         "It's saved and booked; remove it in Transactions if it isn't theirs.")
-    assert answered["trial_balance"] is None or answered["trial_balance"]["suspense"][0]["gross"] == "240.00"
+    # A document the payment may still pay holds it in Suspense until it is linked (or not), so the cost isn't
+    # counted twice; one it can't pay leaves it booked to its account.
+    held = [s["gross"] for s in answered["trial_balance"]["suspense"]] if answered["trial_balance"] else None
+    assert held is None or held == (["240.00"] if may_pay else [])
 
 
 def test_no_document_leaves_the_question_waiting(make, client_id):
@@ -578,14 +581,15 @@ def test_no_document_leaves_the_question_waiting(make, client_id):
 
 
 def test_questions_survive_restart(make, client_id):
-    # The Brightline invoice has no date, so it can't be the payment's yet: the £240.00 is held, and both ask.
+    # The Brightline invoice has no date, so it can't be the payment's yet: the £240.00 is held, as it may pay it
+    # (booked too, the cost would be counted twice), and both ask.
     api = make(say("Two things need you."),
                reads=[transactions_json(PAYMENT), transactions_json({**INVOICE, "date": None})],
                max_parallel_jobs=1)   # the files are read in turn, so each gets its own reading
     thread = new_thread(api, client_id)
     asked = result_of(send(api, thread["id"], "Review October.", STATEMENT, INVOICE_FILE))
     assert sorted(q["kind"] for q in asked["questions"]) == ["date", "receipt_or_invoice"]
-    assert net(asked, "9998") == "240.00"
+    assert (net(asked, "7500"), net(asked, "9998")) == ("200.00", "240.00")
     [dating] = [q for q in asked["questions"] if q["kind"] == "date"]
 
     restarted = make()   # a new app on the same database
@@ -878,7 +882,8 @@ def test_files_read_in_a_turn_are_settled_even_if_the_stream_raises(make, mongo_
 
     records = AgentRecords(mongo_store.db)
     assert ledger_book.unposted_changes(mongo_store, records, client_id, dt.date(2026, 4, 1)) == 0
-    assert ledger_book.posted_trial_balance(mongo_store, records, client_id, dt.date(2026, 4, 1)).suspense
+    posted = ledger_book.posted_trial_balance(mongo_store, records, client_id, dt.date(2026, 4, 1))
+    assert [(l.code, l.debit) for l in posted.lines if l.code == "7500"] == [("7500", Decimal("240.00"))]
 
 
 # ─── Specialists (design of 2026-11-15) ────────────────────────────────────────

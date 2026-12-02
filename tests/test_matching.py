@@ -1231,12 +1231,63 @@ def test_the_card_side_is_recoded_when_the_bank_side_says_so():
     assert "Recoded from" in note.message and "booked once" in note.message
 
 
-def test_a_line_coded_to_another_of_the_clients_accounts_is_not_recoded():
-    # Both sides on own accounts but not each other's: not this case, nothing changes.
+def test_a_line_coded_to_the_wrong_one_of_the_clients_accounts_pairs_with_the_side_that_shows_it():
+    # The card's statement shows the payment in from the bank; the bank shows the same amount leaving the same day,
+    # coded to savings. It is the card's payment: paired, and the bank's line recoded to the card (3D Planning's Tide
+    # 8746 paid the Amex card three times, coded to the other Tide account).
     out, into = _card_payoff(bank_account="1210")
     ready = {tx.document_ref: tx for tx in normalise_and_match(
         [out, into], HELPER_SETTINGS.model_copy(update={"bank_accounts": ("1200", "1210", "1240")}))}
-    assert ready["dd"].account_code == "1210" and ready["pay"].recorded_by is None
+    assert ready["dd"].account_code == "1240" and ready["pay"].recorded_by.ref == "dd"
+    assert "Recoded from" in only_issue(ready["dd"], "transfer").message
+
+
+THREE_BANKS = HELPER_SETTINGS.model_copy(update={"bank_accounts": ("1200", "1210", "1211")})
+
+
+def _line(bank_account, direction, gross, date, account, ref, description="Transfer"):
+    return helper_row(direction=direction, gross=Decimal(gross), account_code=account, bank_account=bank_account,
+                      document_type="statement", description=description, document_ref=ref, date=date)
+
+
+def test_both_sides_of_a_transfer_coded_to_the_wrong_one_of_the_clients_accounts_are_paired():
+    # 4 Green 1 Red: £75,000 from the current account to savings; the savings line "Funds deposited / Own Account" was
+    # coded to the investment account, so neither side paired and savings ended £137,000 above its statement.
+    out = _line("1200", "out", "75000.00", dt.date(2024, 12, 11), "1210", "a", "Savings account")
+    into = _line("1210", "in", "75000.00", dt.date(2024, 12, 11), "1211", "b", "Funds deposited")
+    ready = {tx.document_ref: tx for tx in normalise_and_match([out, into], THREE_BANKS)}
+    assert ready["b"].account_code == "1200" and ready["b"].recorded_by.ref == "a"
+    tb = trial_balance([out, into], THREE_BANKS)
+    assert (net(tb, "1200"), net(tb, "1210"), net(tb, "1211")) == (Decimal("-75000.00"), Decimal("75000.00"), 0)
+
+
+def test_a_transfer_neither_side_of_which_names_the_other_is_paired_by_its_two_statements():
+    # 4 Green 1 Red: £15,033 from the current account to the Tide investment account, both lines coded to savings.
+    out = _line("1200", "out", "15033.00", dt.date(2025, 5, 20), "1210", "a", "Tide Investments account")
+    into = _line("1211", "in", "15033.00", dt.date(2025, 5, 20), "1210", "b", "Tide Investments account")
+    ready = {tx.document_ref: tx for tx in normalise_and_match([out, into], THREE_BANKS)}
+    assert (ready["a"].account_code, ready["b"].account_code, ready["b"].recorded_by.ref) == ("1211", "1200", "a")
+    tb = trial_balance([out, into], THREE_BANKS)
+    assert (net(tb, "1200"), net(tb, "1210"), net(tb, "1211")) == (Decimal("-15033.00"), 0, Decimal("15033.00"))
+
+
+def test_a_transfer_the_other_accounts_statements_never_show_is_held_and_asked_about():
+    # 3D Planning's Amex card was paid off by its sister companies; the card's lines were coded as payments from Tide
+    # 5333, whose own statement shows no such payment, and Tide 5333 ended £49,367 below its statement.
+    other = _line("1200", "out", "35.00", dt.date(2024, 4, 2), "7502", "x", "TROOLI LTD")
+    card = _line("1240", "in", "1321.86", dt.date(2024, 4, 10), "1200", "c", "PAYMENT RECEIVED - THANK YOU")
+    ready = {tx.document_ref: tx for tx in normalise_and_match([other, card], BANK_AND_CARD)}
+    assert ready["c"].account_code == "9998"
+    found = only_issue(ready["c"], "transfer_unmatched")
+    assert found.severity == "warning" and "Bank Current Account" in found.message
+    tb = trial_balance([other, card], BANK_AND_CARD)
+    assert (net(tb, "1200"), net(tb, "9998")) == (Decimal("-35.00"), Decimal("-1321.86"))
+
+
+def test_a_transfer_to_an_account_whose_statements_arent_in_stays_a_transfer():
+    out = _line("1200", "out", "5000.00", dt.date(2026, 1, 1), "1210", "a", "To savings")
+    [ready] = normalise_and_match([out], TWO_BANKS)
+    assert ready.account_code == "1210" and not [i for i in ready.issues if i.code == "transfer_unmatched"]
 
 
 def test_a_transfer_for_a_client_with_one_account_is_not_paired():
@@ -1341,11 +1392,29 @@ def _payout_line():
                        account_code="1250", document_type="statement", counterparty="Stripe Payments UK")
 
 
-def test_a_payout_with_no_report_asks_for_it():
+def test_a_payout_with_no_report_is_booked_to_sales_and_asks_for_it():
+    # The user's ruling (1 Dec 2026): a payout is income as received, not held off the profit and loss (3D Planning's
+    # £54k of Houzz Pro payouts, JEN C's Stripe payouts). The report, when it comes, splits out the fees and refunds.
     [line] = match([normalise(_payout_line(), SETTINGS)], SETTINGS)
     [found] = [i for i in line.issues if i.code == "payout_report"]
-    assert found.message == ("A Stripe payout is sales less Stripe's fees and refunds: upload the Stripe payout "
-                             "report for 15 Oct 2026, so they are booked. Held in Payment Processor Clearing until then.")
+    assert line.account_code == "4000"
+    assert found.message == ("A Stripe payout is sales less Stripe's fees and refunds: booked to Sales as received. "
+                             "Upload the Stripe payout report for 15 Oct 2026, so its fees and refunds are booked.")
+    tb = trial_balance([_payout_line()], SETTINGS)
+    assert (net(tb, "4000"), net(tb, "1250"), net(tb, "1200")) == (Decimal("-1163.10"), 0, Decimal("1163.10"))
+
+
+def test_money_back_from_a_marketplace_for_what_was_just_bought_there_is_a_refund_not_a_payout():
+    # Avanti's Amazon order of £31.99, refunded nine days later: the refund went to Payment Processor Clearing as if
+    # Avanti sold on Amazon. It cancels the purchase, as a returned direct debit does.
+    bought = bank("31.99", "2025-04-29", "Amazon", "a", account="9998", description="AMAZON UK* ZL65X8H CD 9627",
+                  issues=[issue("account_unclear", "Account unclear: put in Suspense. Choose one.")])
+    back = bank("31.99", "2025-05-08", "Amazon", "b", direction="in", account="1250",
+                description="AMAZON UK* ZL65X8H CD 9627")
+    bought, back = matched(bought, back)
+    assert back.account_code == bought.account_code == "9998"
+    assert [c for c, _ in codes(back)] == ["reversed"] and "reversed" in [c for c, _ in codes(bought)]
+    assert "payout_report" not in [c for c, _ in codes(back)]
 
 
 def test_the_payout_report_books_the_sales_and_fees_and_clears_the_payout():
@@ -1679,7 +1748,7 @@ def test_a_direct_debit_returned_unpaid_cancels_the_payment_it_reverses():
     again = bank("210.00", "2026-05-12", "British Gas", "c", account="7201")
     first, back, again = matched(first, back, again)
     assert codes(first) == codes(back) == [("reversed", "info")] and codes(again) == []
-    assert document_rule(first, SETTINGS).action == "book" and document_rule(again, SETTINGS).action == "hold"
+    assert (document_rule(first, SETTINGS).wanted, document_rule(again, SETTINGS).wanted) == (None, "receipt_or_invoice")
 
 
 def test_a_payment_of_the_exact_amount_days_after_an_invoice_from_a_like_name_pays_it():
@@ -2359,3 +2428,76 @@ def test_a_statement_that_comes_back_to_a_balance_books_both_lines_that_reach_it
     later = bank("900.00", "2024-12-13", "Longcroft SPV 1 Ltd", "d", balance=Decimal("27516.06"))
     *_, again = matched_from([*lines, later], [7, 7, 7, 8])   # the same line on an overlapping statement
     assert again.copy_of is not None and codes(again) == [("duplicate_document", "info")]
+
+
+# ─── HMRC: which tax a payment is ──────────────────────────────────────────────
+# HMRC takes VAT into "HMRC VAT", and corporation tax and PAYE into HMRC Shipley or Cumbernauld (GOV.UK's bank details
+# pages); "Accounts Office" is PAYE's. 3AM-AN's £21,560.69 to HMRC Shipley was booked as VAT: it was the corporation
+# tax owed when the year began (£21,600.75).
+
+def _hmrc(gross, text, account, **kw):
+    return helper_row(gross=Decimal(gross), account_code=account, bank_account="1200", document_type="statement",
+                      description=text, counterparty="HMRC", document_ref="h", date=dt.date(2025, 12, 2), **kw)
+
+
+def test_a_payment_to_hmrc_shipley_is_never_vat_and_pays_the_tax_owed_it_is_nearest():
+    settings = HELPER_SETTINGS.model_copy(update={"taxes_owed_at_start": {"2320": Decimal("21600.75"),
+                                                                          "2202": Decimal("3871.81")}})
+    [ready] = normalise_and_match([_hmrc("21560.69", "Sent money to HMRC Shipley", "2202")], settings)
+    assert ready.account_code == "2320"
+    assert "Corporation Tax" in only_issue(ready, "hmrc_account").message
+
+
+def test_a_payment_to_hmrc_shipley_read_as_vat_that_no_tax_owed_explains_is_asked_about():
+    [ready] = normalise_and_match([_hmrc("1117.00", "Sent money to HMRC Shipley", "2202")], HELPER_SETTINGS)
+    assert ready.account_code == "9998"
+    assert only_issue(ready, "hmrc_which_tax").severity == "warning"
+
+
+def test_a_payment_to_hmrcs_accounts_office_is_paye():
+    # Avanti's "HMRC - ACCOUNTS OF[FICE]" £1,117 was read as corporation tax; the accountant had it as PAYE.
+    [ready] = normalise_and_match([_hmrc("1117.00", "HMRC - ACCOUNTS OF 300000001668711959", "2320")], HELPER_SETTINGS)
+    assert ready.account_code == "2210" and only_issue(ready, "hmrc_account").severity == "info"
+
+
+def test_a_vat_payment_to_hmrc_vat_stays_vat():
+    [ready] = normalise_and_match([_hmrc("4236.43", "Sent money to HMRC VAT", "2202")], HELPER_SETTINGS)
+    assert ready.account_code == "2202" and not [i for i in ready.issues if i.code.startswith("hmrc")]
+
+
+def test_a_client_that_is_not_vat_registered_has_no_vat_to_pay():
+    # 2102 Commodities isn't VAT registered; its "To Tax" transfer of £400 was booked to VAT Liability.
+    settings = HELPER_SETTINGS.model_copy(update={"vat_registered": False})
+    [ready] = normalise_and_match([_hmrc("400.00", "To Tax", "2202")], settings)
+    assert ready.account_code == "9998" and only_issue(ready, "not_vat_registered").severity == "warning"
+
+
+def test_money_in_read_as_shares_issued_is_held_and_asked_about():
+    # 4 Green 1 Red: £131,659 from "ABDULLAH M / ref: START UP" was booked as share capital; the client said it was a
+    # loan from a private investor. Shares are issued by the company, which a bank line can't show.
+    line = helper_row(direction="in", gross=Decimal("50000.00"), account_code="3000", bank_account="1200",
+                      document_type="statement", description="ABDULLAH M / ref: START UP", counterparty="Abdullah M",
+                      document_ref="s", date=dt.date(2024, 12, 11))
+    [ready] = normalise_and_match([line], HELPER_SETTINGS)
+    assert ready.account_code == "9998" and only_issue(ready, "shares_unconfirmed").severity == "warning"
+    [chosen] = normalise_and_match([line.model_copy(update={"account_chosen": True})], HELPER_SETTINGS)
+    assert chosen.account_code == "3000"   # a person said it is shares
+
+
+def test_a_payment_to_hmrc_shipley_read_as_paye_pays_the_corporation_tax_it_fits():
+    # The second run of 3AM-AN read the same £21,560.69 as PAYE: the rule goes by what was owed, whatever the guess.
+    settings = HELPER_SETTINGS.model_copy(update={"taxes_owed_at_start": {"2320": Decimal("21600.75"),
+                                                                          "2210": Decimal("1015.20")}})
+    [ready] = normalise_and_match([_hmrc("21560.69", "Sent money to HMRC Shipley", "2210")], settings)
+    assert ready.account_code == "2320" and only_issue(ready, "hmrc_account").severity == "info"
+    [small] = normalise_and_match([_hmrc("117.71", "Sent money to HMRC Shipley", "2210")], settings)
+    assert small.account_code == "2210" and not [i for i in small.issues if i.code.startswith("hmrc")]   # fits neither
+
+
+def test_a_transfer_to_an_account_whose_statement_shows_nothing_coming_in_stays_a_transfer():
+    # Green Courier's card sheet lists only its spending, no payments in: it can't say a repayment from the bank
+    # didn't arrive, so the bank's repayment stays a transfer to the card.
+    spend = _line("1240", "out", "52.10", dt.date(2023, 5, 2), "7300", "s", "SHELL")
+    repay = _line("1200", "out", "5000.00", dt.date(2023, 5, 20), "1240", "r", "NATWEST ONECARD")
+    ready = {tx.document_ref: tx for tx in normalise_and_match([spend, repay], BANK_AND_CARD)}
+    assert ready["r"].account_code == "1240" and not [i for i in ready["r"].issues if i.code == "transfer_unmatched"]

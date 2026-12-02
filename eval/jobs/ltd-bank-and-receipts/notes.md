@@ -107,3 +107,14 @@ Nothing else moves. The cafe receipt prints "VAT Reg No 318 4471 92" and VAT £1
 stays 1.25; 7406 stays 18.75). The reading in `tests/test_eval_cases.py` now gives that number as `supplier_vat_number`,
 as a good reading of the receipt does: without it a receipt's VAT is kept in the cost. Tesco shows no VAT, so nothing
 changes there. Rows 1, 2 and 4 are bank lines under £50: booked, and a bank line shows no VAT to reclaim anyway.
+
+## Booked without its document (1 Dec 2026)
+
+The user's ruling of 1 Dec 2026, after the accountants' workbooks run: a cost is never held out of the profit and loss
+for want of paper. A bank line of £50 or more with no document is booked to its account with no VAT reclaimed, and its
+receipt or invoice (over £250, a VAT-registered client's full VAT invoice) is still asked for.
+
+| Account | 4 Nov | Now | Rule |
+|---|---|---|---|
+| 7402 Hotels | 0.00 (held in 9998) | 89.00 | Booked to its account with no VAT reclaimed; the document is still asked for. |
+| 9998 Suspense | | -20.00 | What is left there is not a held cost. |

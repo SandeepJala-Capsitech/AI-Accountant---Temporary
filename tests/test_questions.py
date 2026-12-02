@@ -93,7 +93,7 @@ def test_240_payment_without_invoice_asks_for_document(store, records, acme):
     assert (q.kind, q.source, q.status) == ("receipt_or_invoice", "rules", "open")
     assert q.text == "Can you upload the receipt or invoice?"
     assert q.why == ("£240.00 to Trainline on 1 Jul 2025. £50 or more, so I need it. "
-                     "Held in Suspense as Documentation required until then.")
+                     "Booked to Travel with no VAT reclaimed until then.")
     assert records.db.questions.find_one({"id": q.id})["key"] == f"doc:{q.row_ids[0]}"
 
 
@@ -104,7 +104,7 @@ def test_receipt_over_250_asks_for_vat_invoice(store, records, acme):
     [q] = refresh(store, records, acme)
     assert q.kind == "vat_invoice" and q.text == "Can you upload the full VAT invoice?"
     assert q.why == ("£300.00 to Apple on 1 Aug 2025. Over £250, so I need it. "
-                     "Held in Suspense as Documentation required until then.")
+                     "Booked to Office Stationery with no VAT reclaimed until then.")
 
 
 def test_a_row_without_a_counterparty_is_named_by_its_description(store, records, acme):
@@ -175,7 +175,7 @@ def test_a_date_outside_the_books_is_refused_and_the_question_stays_open(store, 
     assert records.question(q.id).status == "open" and records.decisions(acme) == []
 
 
-def test_no_document_keeps_suspense_and_waits(store, records, acme):
+def test_no_document_keeps_the_question_waiting_and_the_cost_booked(store, records, acme):
     add_rows(store, acme, travel_line(), year_start=YEAR_1)
     [q] = refresh(store, records, acme)
     ledger_book.post(store, records, acme, YEAR_1)
@@ -183,7 +183,7 @@ def test_no_document_keeps_suspense_and_waits(store, records, acme):
     assert (waiting.id, waiting.status, waiting.answer) == (q.id, "waiting", "I don't have it")
     assert [(x.id, x.status) for x in refresh(store, records, acme)] == [(q.id, "waiting")]   # still waiting
     tb = ledger_book.posted_trial_balance(store, records, acme, YEAR_1)
-    assert net(tb, "9998") == D("240.00") and tb.suspense[0].needs == "receipt_or_invoice"
+    assert (net(tb, "7400"), net(tb, "9998"), tb.suspense) == (D("240.00"), D("0"), [])
     [again] = answer(store, records, acme, q, NotSureAnswer(kind="not_sure"))
     assert (again.status, again.answer) == ("waiting", "Not sure")
 
@@ -223,11 +223,11 @@ def test_another_clients_or_unknown_question_is_not_found(store, records, acme):
         questions.answer(store, records, client_id=acme, thread_id=None, question_id="nope", answer=given)
 
 
-def test_uploaded_invoice_resolves_held_payment(store, records, acme):
+def test_uploaded_invoice_resolves_the_question_about_its_payment(store, records, acme):
     add_rows(store, acme, travel_line(), year_start=YEAR_1)
     [q] = refresh(store, records, acme)
     ledger_book.post(store, records, acme, YEAR_1)
-    assert net(ledger_book.posted_trial_balance(store, records, acme, YEAR_1), "9998") == D("240.00")
+    assert net(ledger_book.posted_trial_balance(store, records, acme, YEAR_1), "7400") == D("240.00")
     add_rows(store, acme, trainline_invoice(), year_start=YEAR_1)
     assert refresh(store, records, acme) == []
     done = records.question(q.id)
@@ -250,7 +250,8 @@ def test_a_question_resolved_by_the_books_takes_the_file_that_settled_it_as_its_
 
 
 def test_invoice_that_does_not_fit_stays_open(store, records, acme):
-    # Another supplier's invoice for the same amount is not this payment's: the payment is still held.
+    # Another supplier's invoice for the same amount is not this payment's, but it may be: the payment is held until
+    # a person links it or says it isn't, so the cost isn't counted twice.
     add_rows(store, acme, travel_line(), year_start=YEAR_1)
     [q] = refresh(store, records, acme)
     add_rows(store, acme, trainline_invoice(counterparty="Hotel Bristol", description="Rooms", document_ref="HB-1"),
@@ -425,7 +426,7 @@ def test_a_payout_with_no_report_asks_for_it(store, records, acme):
     [q] = refresh(store, records, acme)
     assert (q.kind, q.source, q.text) == ("payout_report", "rules", "Can you upload the Stripe payout report?")
     assert q.why == ("£1,163.10 paid out by Stripe Payments UK on 15 Oct 2025 is sales less Stripe's fees and "
-                     "refunds. Held in Payment Processor Clearing until the report shows each.")
+                     "refunds. Booked to Sales as received until the report shows each.")
 
 
 def test_a_payment_of_paye_with_no_payroll_report_asks_for_it(store, records, acme):

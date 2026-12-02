@@ -360,3 +360,10 @@ unchanged at **21,272.50**. It balances. Nothing is left in Suspense, and no que
    - the director's £400 goes to 2250.
 6. **The taxi date answer is 8 Oct, not the file name's 9 Oct.** The two differ on purpose, so the run shows the
    date came from the person.
+
+## Booked without its document (1 Dec 2026)
+
+The user's ruling of 1 Dec 2026, after the accountants' workbooks run: a cost is never held out of the profit and loss
+for want of paper. A bank line of £50 or more with no document (or a receipt over £250 that isn't a full VAT invoice)
+is booked to its account with no VAT reclaimed, and the document is still asked for: the questions below are the same.
+Before the answers, Brightline's £240.00 payment is on 7500 Printing, not in 9998; after them nothing changes.

@@ -102,8 +102,8 @@ def test_a_statement_straddling_the_first_year_start_is_not_counted_twice(store,
     books.set_opening(store, acme, OPENING_BANK)
     statement_across_the_first_year_start(store, acme)
     tb = books.trial_balance(store, acme, YEAR_1)
-    # the £50.00 line has no document, so it sits in Suspense rather than on its cost account
-    assert (net(tb, "1200"), net(tb, "7504"), net(tb, "9998")) == (D("950.00"), D("0.00"), D("50.00"))
+    # the £50.00 line has no document: booked to its cost account with no VAT, and its receipt asked for
+    assert (net(tb, "1200"), net(tb, "7504"), net(tb, "9998")) == (D("950.00"), D("50.00"), D("0.00"))
     march, _ = books.ledger(store, acme, YEAR_1).transactions
     assert [(i.code, i.message) for i in march.issues] == [("before_first_year", (
         "Dated before the first year: already in the opening balances, so not booked. Tick Include to book it."))]
@@ -113,8 +113,8 @@ def test_ticking_include_books_a_row_dated_before_the_first_year(store, acme):
     books.set_opening(store, acme, OPENING_BANK)
     statement_across_the_first_year_start(store, acme, include=True)
     tb = books.trial_balance(store, acme, YEAR_1)
-    # neither line has a document, so both sit in Suspense rather than on their cost account
-    assert (net(tb, "1200"), net(tb, "7504"), net(tb, "9998")) == (D("850.00"), D("0.00"), D("150.00"))
+    # neither line has a document: both are booked to their cost account with no VAT, and their receipts asked for
+    assert (net(tb, "1200"), net(tb, "7504"), net(tb, "9998")) == (D("850.00"), D("150.00"), D("0.00"))
 
 
 def test_a_pre_year_invoice_doesnt_duplicate_its_brought_forward_item(store, acme):
@@ -464,11 +464,11 @@ def test_a_manual_row_for_an_unknown_year_is_not_found(store, acme_two_years):
         ledger.add_manual(store, acme_two_years, ManualUpload(year_start=date(2020, 4, 1), transactions=[row(gross=D("5.00"))]))
 
 
-def test_a_purchase_of_50_or_more_without_its_document_is_held_in_suspense(mongo_store, acme_with_year_one):
+def test_a_purchase_of_50_or_more_without_its_document_is_booked_to_its_account(mongo_store, acme_with_year_one):
     add_rows(mongo_store, acme_with_year_one, row(date=date(2025, 7, 1), gross=D("240.00"), account_code="7400",
              document_type="statement", counterparty="Trainline", description="TRAINLINE"), year_start=date(2025, 4, 1))
     tb = books.trial_balance(mongo_store, acme_with_year_one, date(2025, 4, 1))
-    assert net(tb, "9998") == D("240.00") and net(tb, "7400") == 0
+    assert net(tb, "9998") == 0 and net(tb, "7400") == D("240.00")
 
 
 def test_a_purchase_under_50_without_a_document_is_a_cost_with_no_vat(mongo_store, acme_with_year_one):
@@ -494,7 +494,7 @@ def test_the_rows_trial_balance_equals_the_posted_one(mongo_store, mongo_db, acm
     assert lines(rows) and lines(rows) == lines(posted)
 
 
-def test_a_held_purchase_says_what_it_needs(mongo_store, acme_with_year_one):
+def test_a_purchase_booked_without_its_document_says_what_it_wants(mongo_store, acme_with_year_one):
     # The firm's materiality, so the fixture's £60 stationery receipt is too small to ask about as equipment.
     ledger.change_client(mongo_store, acme_with_year_one, ClientPatch(materiality=D("1500")))
     add_rows(mongo_store, acme_with_year_one,
@@ -507,14 +507,28 @@ def test_a_held_purchase_says_what_it_needs(mongo_store, acme_with_year_one):
              row(date=date(2025, 7, 3), gross=D("38.50"), vat=D("6.42"), account_code="7300",
                  document_type="statement", description="SHELL"), year_start=date(2025, 4, 1))
     rows = books.ledger(mongo_store, acme_with_year_one, date(2025, 4, 1)).transactions
-    said = {r.gross: [i.message for i in r.issues if i.code == "needs_document"] for r in rows}
-    assert said[D("240.00")] == ["Held in Suspense: needs its receipt or invoice."]
-    assert said[D("300.00")] == ["Held in Suspense: needs a full VAT invoice."]
+    said = {r.gross: [i.message for i in r.issues if i.code == "document_wanted"] for r in rows}
+    assert said[D("240.00")] == ["Booked with no VAT reclaimed: upload its receipt or invoice."]
+    assert said[D("300.00")] == ["Booked with no VAT reclaimed: upload its full VAT invoice to reclaim the VAT."]
     # a fare is zero-rated, so over £250 it still only needs its receipt: no VAT invoice exists to wait for
-    assert said[D("310.00")] == ["Held in Suspense: needs its receipt or invoice."]
+    assert said[D("310.00")] == ["Booked with no VAT reclaimed: upload its receipt or invoice."]
     assert said[D("38.50")] == []
-    assert all(i.severity == "warning" for r in rows for i in r.issues if i.code == "needs_document")
+    assert all(i.severity == "warning" for r in rows for i in r.issues if i.code == "document_wanted")
+    assert not [i for r in rows for i in r.issues if i.code == "needs_document"]   # nothing is held
     assert books.summary(mongo_store, acme_with_year_one, date(2025, 4, 1)).to_review == 3
+    tb = books.trial_balance(mongo_store, acme_with_year_one, date(2025, 4, 1))
+    # (7504 holds the fixture's own £60 stationery receipt too)
+    assert (net(tb, "7400"), net(tb, "7504"), net(tb, "9998")) == (D("550.00"), D("360.00"), D("0.00"))
+
+
+def test_a_client_that_is_not_vat_registered_is_asked_for_a_receipt_not_a_vat_invoice(mongo_store, acme_with_year_one):
+    ledger.change_client(mongo_store, acme_with_year_one, ClientPatch(materiality=D("1500"), vat_registered=False))
+    add_rows(mongo_store, acme_with_year_one,
+             row(date=date(2025, 7, 2), gross=D("300.00"), account_code="7504", document_type="statement",
+                 counterparty="Currys", description="CURRYS"), year_start=date(2025, 4, 1))
+    rows = books.ledger(mongo_store, acme_with_year_one, date(2025, 4, 1)).transactions
+    assert [i.message for r in rows for i in r.issues if i.code == "document_wanted"] == [
+        "Booked from the bank line: upload its receipt or invoice for the records."]
 
 
 # ─── Closed is closed: a year closed before the document rules stays as it closed ──────────────────────────────
@@ -556,9 +570,9 @@ def test_reopening_a_year_closed_before_the_rules_applies_them(mongo_store, acme
     books.reopen(mongo_store, client_id, YEAR_1)
 
     tb = books.trial_balance(mongo_store, client_id, YEAR_1)
-    assert (net(tb, "7400"), net(tb, "9998")) == (D("0.00"), D("240.00"))
+    assert (net(tb, "7400"), net(tb, "9998")) == (D("240.00"), D("0.00"))
     built = books.ledger(mongo_store, client_id, YEAR_1)
-    assert [i for r in built.transactions for i in r.issues if i.code == "needs_document"]
+    assert [i for r in built.transactions for i in r.issues if i.code == "document_wanted"]
 
 
 def test_a_year_closed_now_is_stamped_with_the_rules(mongo_store, acme_with_year_one):
@@ -830,8 +844,8 @@ def test_a_closed_years_row_is_history_but_never_flagged(store, acme):
 
 @pytest.mark.mongo
 def test_vat_the_rules_do_not_reclaim_is_said_on_the_row_and_the_books_hold_none(store, acme):
-    # A £547.84 receipt for phones with £91.31 VAT on it: over £250 with no full VAT invoice, so it is held whole in
-    # Suspense. A £9.72 receipt with the supplier's VAT number reclaims its £1.62, and says nothing. (A hotel stay in
+    # A £547.84 receipt for phones with £91.31 VAT on it: over £250 with no full VAT invoice, so it is booked whole to
+    # its account and the VAT invoice asked for. A £9.72 receipt with the supplier's VAT number reclaims its £1.62, and says nothing. (A hotel stay in
     # the UK is booked with its VAT at once: the test after next.)
     add_rows(store, acme,
              row(date=date(2025, 6, 1), gross=D("547.84"), vat=D("91.31"), account_code="7502", description="Phones"),
@@ -841,11 +855,11 @@ def test_vat_the_rules_do_not_reclaim_is_said_on_the_row_and_the_books_hold_none
     assert (phones.vat_posted, phones.vat_not_reclaimed) == (D("91.31"), D("91.31")) and "VAT invoice" in phones.vat_not_reclaimed_why
     assert (bap.vat_posted, bap.vat_not_reclaimed, bap.vat_not_reclaimed_why) == (D("1.62"), None, None)
     tb = books.trial_balance(store, acme, YEAR_1)
-    assert (net(tb, "9998"), net(tb, "7502"), net(tb, "2201")) == (D("547.84"), D("0"), D("1.62"))
+    assert (net(tb, "9998"), net(tb, "7502"), net(tb, "2201")) == (D("0"), D("547.84"), D("1.62"))
 
 
 @pytest.mark.mongo
-def test_vat_a_person_enters_on_a_held_row_books_it_and_reclaims_the_vat_until_they_take_it_back(store, acme):
+def test_vat_a_person_enters_on_a_row_wanting_its_invoice_is_reclaimed_until_they_take_it_back(store, acme):
     add_rows(store, acme, row(date=date(2025, 6, 1), gross=D("547.84"), account_code="7502", description="Phones",
                               not_vat_invoice=True))
     rid = first_row_id(store, acme)
@@ -865,7 +879,7 @@ def test_vat_a_person_enters_on_a_held_row_books_it_and_reclaims_the_vat_until_t
     assert [i.code for i in phones.issues if i.severity != "info"] == [] and "vat_confirmed" in [i.code for i in phones.issues]
     ledger.change_row(store, acme, rid, RowPatch(vat_confirmed=False))           # Don't reclaim it
     phones, figures = books_now()
-    assert figures == (D("547.84"), D("0"), D("0")) and phones.vat_not_reclaimed == D("91.31")
+    assert figures == (D("0"), D("547.84"), D("0")) and phones.vat_not_reclaimed == D("91.31")   # whole, no VAT
     ledger.change_row(store, acme, rid, RowPatch(vat_confirmed=True))            # Reclaim it
     assert books_now()[1] == (D("0"), D("456.53"), D("91.31"))
     ledger.change_row(store, acme, rid, RowPatch(revert=True))                   # as read: nobody vouches for VAT
@@ -958,3 +972,17 @@ def test_the_vat_before_the_books_start_comes_from_the_opening_vat_balances(stor
     v = books.vat_figures(store, acme, date(2025, 4, 1), date(2025, 3, 1), date(2025, 5, 31))
     assert (v.box1, v.box4, v.box5) == (D("1200.00"), D("300.00"), D("900.00"))
     assert any("opening balances" in note and "boxes 6 and 7" in note for note in v.notes)
+
+
+def test_a_payment_to_hmrc_shipley_pays_the_corporation_tax_the_year_opened_owing(store, acme):
+    # 3AM-AN: £21,560.69 to HMRC Shipley, read as VAT, paid the £21,600.75 of corporation tax brought forward.
+    books.set_opening(store, acme, OpeningBalances(lines=[
+        OpeningLine(code="1200", debit=D("30000.00")), OpeningLine(code="2320", credit=D("21600.75")),
+        OpeningLine(code="2202", credit=D("3871.81")), OpeningLine(code="3200", credit=D("4527.44"))]))
+    add_rows(store, acme, row(date=date(2025, 12, 2), gross=D("21560.69"), account_code="2202",
+                              document_type="statement", counterparty="HMRC", description="Sent money to HMRC Shipley"),
+             year_start=YEAR_1)
+    [paid] = [r for r in books.ledger(store, acme, YEAR_1).transactions if r.gross == D("21560.69")]
+    assert paid.account_code == "2320"
+    tb = books.trial_balance(store, acme, YEAR_1)
+    assert (net(tb, "2320"), net(tb, "2202")) == (D("-40.06"), D("-3871.81"))

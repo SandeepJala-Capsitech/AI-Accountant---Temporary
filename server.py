@@ -254,7 +254,8 @@ def create_app(settings: Optional[Settings] = None, *, model_client=None, store:
         if client is None:
             reader, rules = extractor, BusinessSettings(business_name=settings.business_name)
         else:
-            rules = ledger.settings_for(client)
+            # the firm's own fees are the firm's setting, the same for every client
+            rules = ledger.settings_for(client).model_copy(update={"firm_fees": settings.firm_fee_names})
             codes = ledger.bank_codes(client)
             own = bank_account or (codes[0] if len(codes) == 1 else None)
             reader = TransactionExtractor(model_client, business_name=client.name, business_type=client.business_type,

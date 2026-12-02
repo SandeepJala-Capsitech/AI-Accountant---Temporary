@@ -87,6 +87,7 @@ def _typed(opening: OpeningBalances) -> dict[str, Decimal]:
     return {code: balance for code, balance in balances.items() if balance != 0}
 
 
+TAXES = ("2320", "2210", "2202")   # corporation tax, PAYE and NI, VAT owed to HMRC
 NOT_ITEMISED = "Not itemised"
 
 
@@ -119,7 +120,9 @@ class _Books:
 
     @property
     def settings(self) -> BusinessSettings:
-        return settings_for(self.client)
+        # The corporation tax, PAYE and VAT the first year opened owing: an HMRC payment of about that much pays it.
+        owed = {code: -balance for code, balance in _typed(self.opening).items() if code in TAXES and balance < 0}
+        return settings_for(self.client).model_copy(update={"taxes_owed_at_start": owed})
 
     def settings_in(self, n: int) -> BusinessSettings:
         """The client's settings with year n as the accounting period, so a row dated outside it says so."""
@@ -176,6 +179,9 @@ def years_of(store: MongoStore, client_id: int, today: dt.date) -> list[Year]:
 # What a held row says it needs, by DocumentRule.needs.
 HELD = {"receipt_or_invoice": "Held in Suspense: needs its receipt or invoice.",
         "vat_invoice": "Held in Suspense: needs a full VAT invoice."}
+# What a purchase booked without its document says it wants, by DocumentRule.wanted (a VAT-registered client's).
+WANTED = {"receipt_or_invoice": "Booked with no VAT reclaimed: upload its receipt or invoice.",
+          "vat_invoice": "Booked with no VAT reclaimed: upload its full VAT invoice to reclaim the VAT."}
 
 
 def levels_of(store: MongoStore, client_id: int, year_start: dt.date) -> Optional[Levels]:
@@ -232,6 +238,14 @@ def _saved_rows(b: _Books, n: Optional[int]) -> tuple[list[SavedRow], dict[int, 
                     said = (f"Held in Suspense: matched to \"{tx.pays[-1].description}\", which is for a different "
                             "amount. Link it to that document if it pays part of it, or upload its own.")
                 ready[k] = tx.model_copy(update={"issues": [*tx.issues, issue("needs_document", said, "warning")]})
+            elif rule.wanted and "document_wanted" not in tx.accepted:
+                # Booked to its account with no VAT reclaimed, and asked for until it comes (questions._wanted).
+                said = (WANTED[rule.wanted] if settings.vat_registered
+                        else "Booked from the bank line: upload its receipt or invoice for the records.")
+                if tx.paid_against is not None and tx.pays:   # matched, but to a document for another amount
+                    said = (f"Matched to \"{tx.pays[-1].description}\", which is for a different amount: link it to "
+                            "that document if it pays part of it, or upload its own. Booked with no VAT reclaimed.")
+                ready[k] = tx.model_copy(update={"issues": [*tx.issues, issue("document_wanted", said, "warning")]})
             elif rule.waived:
                 ready[k] = tx.model_copy(update={"issues": [*tx.issues, issue("booked_without_document",
                                                                               rule.reason, "info")]})

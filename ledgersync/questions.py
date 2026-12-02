@@ -204,7 +204,7 @@ def _wanted(store: MongoStore, client_id: int,
             who = processor(tx.counterparty, tx.description) or "payment processor"
             want(tx, "payout_report", f"Can you upload the {who} payout report?",
                  f"{_gbp(tx.gross)} paid out by {tx.counterparty or who}{_on(tx)} is sales less {who}'s fees and "
-                 "refunds. Held in Payment Processor Clearing until the report shows each.")
+                 "refunds. Booked to Sales as received until the report shows each.")
         if "no_payroll" in codes and tx.date:
             want(tx, "payroll_report", f"Can you upload the payroll report for {tx.date:%B %Y}?",
                  f"{_gbp(tx.gross)} paid to {tx.counterparty or tx.description}{_on(tx)}, and no payroll report "
@@ -216,6 +216,13 @@ def _wanted(store: MongoStore, client_id: int,
             want(tx, rule.needs, asks,
                  f"{_gbp(tx.gross)} to {tx.counterparty or tx.description}{when}. {_OVER[rule.needs]}, so I need it. "
                  "Held in Suspense as Documentation required until then.")
+        elif rule.wanted and "document_wanted" not in tx.accepted:
+            # Booked to its account without the document, its VAT in the cost: asked for until it comes.
+            when = f" on {long_date(tx.date)}" if tx.date else ""
+            booked_to = BY_CODE[tx.account_code].name if tx.account_code in BY_CODE else tx.account_code
+            want(tx, rule.wanted, _ASKS[rule.wanted],
+                 f"{_gbp(tx.gross)} to {tx.counterparty or tx.description}{when}. {_OVER[rule.wanted]}, so I need "
+                 f"it. Booked to {booked_to} with no VAT reclaimed until then.")
     # Unpaid only as far as the statements in the books show: an invoice whose payment may be on a statement not yet
     # uploaded is not a bad debt. No statement at all: none can be told unpaid.
     statements = [t.date for t in built.transactions if booked(t) and t.document_type == "statement" and t.date]

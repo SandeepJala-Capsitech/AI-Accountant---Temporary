@@ -26,8 +26,8 @@ LINE = {**BILL, "date": "2026-09-05", "document_type": "statement", "counterpart
 def api(mongo_store):
     opened = []
 
-    def _make(model=None):
-        app = create_app(Settings(warmup=False), model_client=model or FakeModel([]),
+    def _make(model=None, **settings):
+        app = create_app(Settings(warmup=False, **settings), model_client=model or FakeModel([]),
                          store=mongo_store)
         client = TestClient(app, headers={"X-LedgerSync": "1"})   # as the LedgerSync pages send
         client.__enter__()
@@ -888,7 +888,7 @@ def test_a_firm_names_the_clients_related_companies(api):
 
 def test_a_working_sheets_vat_is_reclaimed_from_its_bank_line(api):
     # Test1's working sheet: the accountant's VAT column says what each line's VAT is; it is reclaimed from the line,
-    # and the line says the VAT invoice is still wanted. A line the sheet gives no VAT waits for its document as before.
+    # and the line says the VAT invoice is still wanted. A line the sheet gives no VAT is booked and wants its document.
     coded = json.dumps({"lines": [{"n": n, "account": "8201", "counterparty": "Property Filter", "alternatives": [],
                                    "bought": None, "people": None} for n in (1, 2)]})
     client = api(FakeModel([coded]))
@@ -902,4 +902,18 @@ def test_a_working_sheets_vat_is_reclaimed_from_its_bank_line(api):
     with_vat, without = client.get(f"/api/clients/{made['id']}/years/{YEAR}/ledger").json()["transactions"]
     assert (with_vat["vat_posted"], with_vat.get("vat_not_reclaimed")) == ("19.80", None)
     assert "vat_from_file" in [i["code"] for i in with_vat["issues"]]
-    assert "needs_document" in [i["code"] for i in without["issues"]]
+    assert "document_wanted" in [i["code"] for i in without["issues"]]
+
+
+def test_the_firms_own_fee_on_a_statement_is_booked_to_accountancy_fees(api):
+    # DEBITAM, the firm's fee collection name (LEDGERSYNC_FIRM_FEE_NAMES), was read as Petty Cash for Avanti and Beatty.
+    coded = json.dumps({"lines": [{"n": 1, "account": "1230", "counterparty": "Debitam", "alternatives": [],
+                                   "bought": None, "people": None}]})
+    client = api(FakeModel([coded]), firm_fee_names=("DEBITAM",))
+    made = add(client)
+    data = b"Date,Description,Paid out,Paid in,Balance\n14/09/2026,DEBITAM CD 9627 12SEP26,3058.80,,941.20\n"
+    resp = client.post("/api/analyze", data={"client_id": str(made["id"])},
+                       files={"file": ("statement.csv", data, "text/csv")})
+    assert finish(client, resp.json()["job_id"])["status"] == "succeeded"
+    [fee] = client.get(f"/api/clients/{made['id']}/years/{YEAR}/ledger").json()["transactions"]
+    assert fee["account_code"] == "7601"

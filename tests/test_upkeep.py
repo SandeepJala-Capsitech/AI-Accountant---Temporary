@@ -51,7 +51,7 @@ def test_a_document_added_later_closes_its_question_and_clears_suspense(store, r
     upkeep.after_change(store, records, locks, change(acme), today=TODAY)
     [q] = [x for x in records.questions(acme, YEAR_1) if x.status == "open"]
     assert q.kind == "receipt_or_invoice"
-    assert ledger_book.posted_trial_balance(store, records, acme, YEAR_1).suspense[0].gross == 240
+    assert ledger_book.posted_trial_balance(store, records, acme, YEAR_1).suspense == []   # booked, still asked
 
     add_rows(store, acme, trainline_invoice(), year_start=YEAR_1)
     upkeep.after_change(store, records, locks, change(acme), today=TODAY)

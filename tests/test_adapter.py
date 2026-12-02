@@ -739,3 +739,38 @@ def test_a_company_with_a_like_name_is_not_a_related_company():
     assert t.account_code == "7600"
     [t] = to_transactions([LONGCROFT], source="table", settings=BusinessSettings(business_type="limited_company"))
     assert t.account_code == "7600"
+
+
+# The firm's own fees (user, 1 Dec 2026): a bank line naming one of the names the firm's fees show under is
+# Accountancy Fees, whatever the model read it as. DEBITAM was read as Petty Cash, Staff Welfare and Purchases.
+
+DEBITAM = dict(ROW, description="DEBITAM CD 9627 12JUL25", amount=-3058.80, account="1230 Petty Cash",
+               document_type="statement", counterparty="Debitam", date="2025-07-14")
+
+
+@pytest.mark.parametrize("read_as", ["1230 Petty Cash", "8206 Staff Welfare", "5000 Purchases", "9998 Suspense"])
+def test_the_firms_own_fee_is_accountancy_fees(read_as):
+    settings = BusinessSettings(business_type="limited_company", firm_fees=("DEBITAM",))
+    [t] = to_transactions([dict(DEBITAM, account=read_as)], source="table", settings=settings)
+    assert t.account_code == "7601" and "account_unclear" not in [c for c, _ in issues_of(t)]
+
+
+def test_a_payee_that_only_shares_a_word_with_the_firms_fee_name_is_left_alone():
+    settings = BusinessSettings(business_type="limited_company", firm_fees=("Acting Office",))
+    [t] = to_transactions([dict(DEBITAM, description="OFFICE DEPOT", counterparty="Office Depot",
+                                account="7504 Office Stationery")], source="table", settings=settings)
+    assert t.account_code == "7504"
+
+
+# Petty Cash is cash: a bank line the model coded to it that isn't a cash withdrawal goes to Suspense to be coded.
+
+@pytest.mark.parametrize("text", ["CASH WITHDRAWAL HSBC 14JUL", "ATM LNK TESCO", "Cashpoint Barclays"])
+def test_a_cash_withdrawal_may_go_to_petty_cash(text):
+    [t] = to_transactions([dict(DEBITAM, description=text, counterparty=None, amount=-100.00)], source="table",
+                          settings=BusinessSettings(business_type="limited_company"))
+    assert t.account_code == "1230"
+
+
+def test_a_payment_to_a_named_payee_is_never_petty_cash():
+    [t] = to_transactions([DEBITAM], source="table", settings=BusinessSettings(business_type="limited_company"))
+    assert t.account_code == "9998" and ("account_unclear", "warning") in issues_of(t)

@@ -35,6 +35,10 @@ class DocumentRule(BaseModel):
                              # shows it, VAT and all, and the row says the document is still wanted
     from_file: bool = False  # a bank line whose VAT the file states (an accountant's working sheet): reclaimed from
                              # the line, and the row says the VAT invoice is still wanted
+    # The document a purchase booked without it still wants: booked to its account with no VAT reclaimed, never held
+    # out of the profit and loss for want of paper (the user's ruling, 1 Dec 2026), and asked for until it comes. A
+    # client that isn't VAT registered is only ever asked for a receipt or invoice, never a full VAT invoice.
+    wanted: Optional[Literal["receipt_or_invoice", "vat_invoice"]] = None
 
 
 def _fixed_asset(account: Account) -> bool:
@@ -87,8 +91,12 @@ def _no_vat(tx: Transaction) -> bool:
             and account.vat in (VatTreatment.OUTSIDE_SCOPE, VatTreatment.EXEMPT))
 
 
-def _hold(needs: Literal["receipt_or_invoice", "vat_invoice"], reason: str) -> DocumentRule:
-    return DocumentRule(action="hold", reclaim_vat=False, needs=needs, reason=reason)
+def _wanting(needs: Literal["receipt_or_invoice", "vat_invoice"], reason: str,
+             settings: BusinessSettings) -> DocumentRule:
+    """Booked to its account with its VAT kept in the cost, and the document asked for: a full VAT invoice only of a
+    VAT-registered client, which alone can reclaim VAT with it."""
+    return DocumentRule(action="book", reclaim_vat=False, reason=reason,
+                        wanted=needs if settings.vat_registered else "receipt_or_invoice")
 
 
 def document_rule(tx: Transaction, settings: BusinessSettings) -> DocumentRule:
@@ -119,7 +127,7 @@ def document_rule(tx: Transaction, settings: BusinessSettings) -> DocumentRule:
         # invoice (the accountant's ruling), rather than booked whole or held in Suspense for it.
         return DocumentRule(action="book", reclaim_vat=True,
                             reason="VAT a hotel stay in the UK carries: reclaimed, with the VAT invoice still wanted.")
-    if rule.action == "hold" and tx.without_document:
+    if (rule.wanted or rule.action == "hold") and tx.without_document:
         return DocumentRule(action="book", reclaim_vat=False, waived=True,
                             reason=f"Booked without a receipt: {tx.without_document}; no VAT reclaimed.")
     return rule
@@ -148,10 +156,19 @@ def _rule(tx: Transaction, settings: BusinessSettings) -> DocumentRule:
         if tx.gross < NO_DOCUMENT_LIMIT:
             return DocumentRule(action="book", reclaim_vat=False, small=True,
                                 reason="Small purchase: booked from the line without a receipt; no VAT reclaimed.")
+        if any(not s.ref.startswith("ob-rest-") for option in tx.candidates for s in option):
+            # It may pay a document already in the books (matching couldn't settle which, or the document has no
+            # date yet): booked from the line too, the cost would be counted twice. Held until it is linked. The
+            # Debtors or Creditors brought forward without their invoices ("ob-rest-") is not such a document: it is
+            # offered to every payment, and would hold them all.
+            return DocumentRule(action="hold", reclaim_vat=False, needs="receipt_or_invoice",
+                                reason="It may pay a document already in the books: held in Suspense until it is "
+                                       "linked to it, so the cost isn't counted twice.")
         if tx.gross > SIMPLIFIED_LIMIT and not _no_vat(tx) and not is_fare(tx):   # a fare has no VAT: a receipt will do
-            return _hold("vat_invoice", "No receipt or invoice, and a purchase this size needs a full VAT "
-                                        "invoice: held in Suspense until it is uploaded.")
-        return _hold("receipt_or_invoice", "No receipt or invoice: held in Suspense until one is uploaded.")
+            return _wanting("vat_invoice", "No receipt or invoice: booked from the bank line with no VAT reclaimed, "
+                                           "until its full VAT invoice is uploaded.", settings)
+        return _wanting("receipt_or_invoice", "No receipt or invoice: booked from the bank line with no VAT "
+                                              "reclaimed, until one is uploaded.", settings)
     if tx.document_type == "receipt":
         if tx.gross > SIMPLIFIED_LIMIT and not _no_vat(tx):
             if is_fare(tx):
@@ -164,8 +181,8 @@ def _rule(tx: Transaction, settings: BusinessSettings) -> DocumentRule:
                 # an agent) has none to reclaim, and is the record of the cost: booked whole to its account.
                 return DocumentRule(action="book", reclaim_vat=False, large_no_vat=True,
                                     reason="Receipt shows no VAT: booked whole, with nothing to reclaim.")
-            return _hold("vat_invoice", "Only a receipt, but this needs a full VAT invoice: held in Suspense "
-                                        "until it is uploaded.")
+            return _wanting("vat_invoice", "Only a receipt, and its VAT needs a full VAT invoice: booked with the "
+                                           "VAT in the cost until the invoice is uploaded.", settings)
         if tx.not_vat_invoice:
             return DocumentRule(action="book", reclaim_vat=False, reason="Not a VAT invoice: VAT kept in the cost.")
         if not (tx.vat_posted or ZERO) > 0:

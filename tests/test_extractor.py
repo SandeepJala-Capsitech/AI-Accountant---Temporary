@@ -4,7 +4,7 @@ import pytest
 from fakes import ROW, FakeModel, transactions_json
 
 from ledgersync.accounts import choosable
-from ledgersync.errors import ModelError, ModelUnavailable
+from ledgersync.errors import ModelError, ModelTimeout, ModelUnavailable
 from ledgersync.extractor import ACCOUNT_CHOICES, AccountingTransaction, ExtractedTransactions, TransactionExtractor
 from ledgersync.model_client import ModelAnswer
 
@@ -387,6 +387,117 @@ def test_a_line_the_answer_leaves_out_goes_to_suspense():
     assert len(result.warnings) == 1 and "Line 2" in result.warnings[0]
 
 
+def test_a_batch_whose_answer_is_empty_is_asked_again():
+    # Green Courier's RBS statement (3,538 lines): one empty answer 22 minutes in threw away every line of the file.
+    fake = FakeModel([ModelError("The AI model returned an empty answer.", code="ai_output_invalid"), _coded([1, 2])])
+    result = TransactionExtractor(fake).code_statement(_statement(2), "current")
+    assert len(fake.calls) == 2 and [r.account for r in result.data] == ["7502", "7502"] and not result.warnings
+
+
+def test_a_batch_the_model_cannot_answer_goes_to_suspense_and_the_rest_of_the_file_is_kept():
+    bad = ModelError("The AI model's answer was not valid JSON.", code="ai_output_invalid")
+    fake = FakeModel([_coded(range(1, 51)), bad, bad, _coded([101])])
+    result = TransactionExtractor(fake).code_statement(_statement(101), "current")
+    assert len(result.data) == 101
+    assert {r.account for r in result.data[:50]} == {"7502"} and result.data[100].account == "7502"
+    assert {r.account for r in result.data[50:100]} == {"9998"}
+    assert len(result.warnings) == 1 and "Lines 51 to 100" in result.warnings[0]
+
+
+def test_a_batch_whose_answer_stalls_is_asked_again():
+    # The final run: OpenRouter sent nothing for 200 seconds partway through 3D Planning's Amex card, Avanti's statement
+    # and three of Green Courier's statements, and each read failed whole, every line coded before it lost.
+    fake = FakeModel([ModelTimeout("OpenRouter sent nothing for 200 seconds."), _coded([1, 2])])
+    result = TransactionExtractor(fake).code_statement(_statement(2), "current")
+    assert len(fake.calls) == 2 and [r.account for r in result.data] == ["7502", "7502"] and not result.warnings
+
+
+def test_once_three_batches_in_a_row_go_unanswered_the_rest_wait_on_suspense_and_what_was_coded_is_kept():
+    stall = ModelTimeout("OpenRouter sent nothing for 200 seconds.")
+    fake = FakeModel([_coded(range(1, 51))] + [stall] * 6)
+    result = TransactionExtractor(fake).code_statement(_statement(250), "current")
+    assert len(fake.calls) == 7   # the fifth batch isn't asked
+    assert len(result.data) == 250 and {r.account for r in result.data[:50]} == {"7502"}
+    assert {r.account for r in result.data[50:]} == {"9998"}
+    assert "Lines 201 to 250" in result.warnings[-1] and "stopped answering" in result.warnings[-1]
+
+
+def test_a_model_that_is_down_still_fails_the_read():
+    fake = FakeModel([ModelUnavailable("The AI model can't be reached.")])
+    with pytest.raises(ModelUnavailable):
+        TransactionExtractor(fake).code_statement(_statement(2), "current")
+
+
+def _payee_lines(payees):
+    return Statement(lines=[Line(date=_dt.date(2024, 4, n), text=f"{who} / ref: {n}", amount=_D("32.50"),
+                                 direction="out", balance=None, currency="GBP", kind=None)
+                            for n, who in enumerate(payees, start=1)],
+                     opening_balance=None, closing_balance=None, heading="")
+
+
+def _answer(*coded):
+    return _json.dumps({"lines": [{"n": n, "account": account, "counterparty": who, "alternatives": [],
+                                   "bought": None, "people": None} for n, account, who in coded]})
+
+
+def test_a_payee_coded_differently_on_different_lines_is_coded_again_with_all_its_lines_together():
+    # 3D Planning's Trooli broadband, a line a month, was coded to Postage, Software, Subsistence and Suspense, each
+    # batch of fifty lines on its own. Its lines are shown to the model again together, and coded as one payee's.
+    first = _answer((1, "7501", "TROOLI LTD"), (2, "7502", "Bert's Cafe"), (3, "7406", "Trooli Ltd"),
+                    (4, "8201", "TROOLI LTD"))
+    again = _answer((1, "7502", "TROOLI LTD"), (3, "7502", "Trooli Ltd"), (4, "7502", "TROOLI LTD"))
+    fake = FakeModel([first, again])
+    result = TransactionExtractor(fake).code_statement(
+        _payee_lines(["TROOLI LTD", "BERTS CAFE", "TROOLI LTD", "TROOLI LTD"]), "current")
+    assert [r.account for r in result.data] == ["7502", "7502", "7502", "7502"]
+    [_, call] = fake.calls
+    listed = call["messages"][-1]["content"]
+    assert "TROOLI LTD / ref: 1" in listed and "TROOLI LTD / ref: 4" in listed and "BERTS CAFE" not in listed
+
+
+def test_a_payee_most_of_whose_lines_agree_takes_their_account_without_asking_again():
+    # Beatty Road's leaseholders: their monthly service charges were coded to Sales, one roof contribution to Rent
+    # Income. Asked again as a whole, the model put every line on Rent Income: a clear majority stands instead.
+    fake = FakeModel([_answer((1, "4000", "EMILY KNOWLES"), (2, "4000", "EMILY KNOWLES"), (3, "4904", "EMILY KNOWLES"))])
+    result = TransactionExtractor(fake).code_statement(_payee_lines(["EMILY KNOWLES"] * 3), "current")
+    assert [r.account for r in result.data] == ["4000", "4000", "4000"] and len(fake.calls) == 1
+
+
+def test_lines_of_one_payee_that_say_different_things_are_not_made_to_agree():
+    # 2102 Commodities: Revolut is the payee of its monthly fees (Bank Charges) and of its crypto conversions (left
+    # unclear): the fees' majority put the conversions on Bank Charges. Only lines worded alike are one kind.
+    texts = ["Revolut Business Fee Basic plan fee", "Revolut Business Fee Basic plan fee",
+             "Revolut Business Fee Basic plan fee", "Main GBP -> SOL FX Rate GBP 1 SOL 0.008"]
+    statement = Statement(lines=[Line(date=_dt.date(2025, 5, n), text=t, amount=_D("10.00"), direction="out",
+                                      balance=None, currency="GBP", kind=None) for n, t in enumerate(texts, start=1)],
+                          opening_balance=None, closing_balance=None, heading="")
+    fake = FakeModel([_answer((1, "7901", "Revolut"), (2, "7901", "Revolut"), (3, "7901", "Revolut"),
+                              (4, "9998", "Revolut"))])
+    result = TransactionExtractor(fake).code_statement(statement, "current")
+    assert [r.account for r in result.data] == ["7901", "7901", "7901", "9998"] and len(fake.calls) == 1
+
+
+def test_asked_again_the_model_sees_how_each_line_was_first_coded():
+    first = _answer((1, "7501", "TROOLI LTD"), (2, "7406", "TROOLI LTD"), (3, "8201", "TROOLI LTD"))
+    fake = FakeModel([first, _answer((1, "7502", "TROOLI LTD"), (2, "7502", "TROOLI LTD"), (3, "7502", "TROOLI LTD"))])
+    TransactionExtractor(fake).code_statement(_payee_lines(["TROOLI LTD"] * 3), "current")
+    listed = fake.calls[1]["messages"][-1]["content"]
+    assert "TROOLI LTD / ref: 1 | first coded 7501" in listed and "first coded 7406" in listed
+
+
+def test_a_payee_coded_the_same_on_every_line_is_not_asked_about_again():
+    fake = FakeModel([_answer((1, "7502", "TROOLI LTD"), (2, "7502", "TROOLI LTD"))])
+    TransactionExtractor(fake).code_statement(_payee_lines(["TROOLI LTD", "TROOLI LTD"]), "current")
+    assert len(fake.calls) == 1
+
+
+def test_an_unusable_second_look_keeps_the_first_coding():
+    fake = FakeModel([_answer((1, "7501", "TROOLI LTD"), (2, "7502", "TROOLI LTD")),
+                      ModelError("empty", code="ai_output_invalid"), ModelError("empty", code="ai_output_invalid")])
+    result = TransactionExtractor(fake).code_statement(_payee_lines(["TROOLI LTD", "TROOLI LTD"]), "current")
+    assert [r.account for r in result.data] == ["7501", "7502"] and not result.warnings
+
+
 def test_a_lines_note_and_the_related_companies_reach_the_model():
     fake = FakeModel([_coded([1])])
     statement = Statement(lines=[Line(date=_dt.date(2025, 9, 10), text="SITE RESPONSE SERVICES", amount=_D("775.02"),
@@ -408,3 +519,10 @@ def test_a_lines_vat_from_the_file_is_kept_on_its_row():
     [row] = TransactionExtractor(fake).code_statement(statement, "current").data
     assert (row.vat, row.vat_from_file) == (19.8, True)
     assert "vat_from_file" not in json.dumps(ExtractedTransactions.model_json_schema())
+
+
+def test_a_second_look_that_stalls_keeps_the_first_coding():
+    stall = ModelTimeout("OpenRouter sent nothing for 200 seconds.")
+    fake = FakeModel([_answer((1, "7501", "TROOLI LTD"), (2, "7502", "TROOLI LTD")), stall, stall])
+    result = TransactionExtractor(fake).code_statement(_payee_lines(["TROOLI LTD", "TROOLI LTD"]), "current")
+    assert [r.account for r in result.data] == ["7501", "7502"]

@@ -122,3 +122,16 @@ From 4 Nov 2026 the site's trial balance applies the document rules (`ledgersync
 
 The Clearway invoice is a document, so it books and reclaims its VAT as before (7504 250.00, 2201 50.00, 2100 -300.00).
 The sale is money in.
+
+## Booked without its document (1 Dec 2026)
+
+The user's ruling of 1 Dec 2026, after the accountants' workbooks run: a cost is never held out of the profit and loss
+for want of paper. A bank line of £50 or more with no document is booked to its account with no VAT reclaimed, and its
+receipt or invoice (over £250, a VAT-registered client's full VAT invoice) is still asked for.
+
+| Account | 4 Nov | Now | Rule |
+|---|---|---|---|
+| 7100 Rent | 0.00 (held in 9998) | 295.00 | Booked to its account with no VAT reclaimed; the document is still asked for. |
+| 7601 Accountancy Fees | 0.00 (held in 9998) | 360.00 | Booked to its account with no VAT reclaimed; the document is still asked for. |
+| 7400 Travel | 0.00 (held in 9998) | 64.30 | Booked to its account with no VAT reclaimed; the document is still asked for. |
+| 9998 Suspense | | none | Nothing is held there now. |

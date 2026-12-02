@@ -281,7 +281,8 @@ def test_list_issues_by_family(mongo_store, deps, staples):
     assert [names[r["row_id"]][0] for r in duplicate["rows"]] == ["statement"]
     # (the bank line is also held for its document, which the row now says last)
     assert [i["code"] for i in duplicate["rows"][0]["issues"] if i["code"] != "needs_document"][-1] == "booked_twice"
-    # The bank line is held for its receipt; the sheet line is booked from the receipt, so it isn't held.
+    # The bank line may pay a document already in the books, so it is held until linked (booked, it would count the
+    # cost twice); the sheet line is booked from the receipt, so it isn't held.
     assert [(names[r["row_id"]][0], r["held"]["needs"]) for r in documents["rows"]] == [
         ("statement", "receipt_or_invoice")]
 
@@ -737,7 +738,7 @@ def test_a_held_row_is_a_documents_issue_and_never_saved_with_the_row():
 
 
 @pytest.mark.mongo
-def test_a_held_row_is_in_the_documents_family_only(mongo_store, deps, acme):
+def test_a_row_booked_without_its_document_is_in_the_documents_family_only(mongo_store, deps, acme):
     from ledgersync import books
     from ledgersync.agent.tools import _to_look_at
     add_rows(mongo_store, acme, row(date=dt.date(2026, 10, 1), gross=Decimal("300.00"), vat=Decimal("0.00"),
@@ -745,7 +746,7 @@ def test_a_held_row_is_in_the_documents_family_only(mongo_store, deps, acme):
 
     [(held_row, held, families)] = _to_look_at(books.ledger(mongo_store, acme, YEAR))
 
-    assert held is not None and [i.code for i in held_row.issues if i.code == "needs_document"]
+    assert held is None and [i.code for i in held_row.issues if i.code == "document_wanted"]
     assert families == {"documents"}
 
 

@@ -106,3 +106,14 @@ From 4 Nov 2026 the site's trial balance applies the document rules (`ledgersync
 
 The transfer between the two accounts is not a purchase (1200 and 1210 are the client's own bank accounts), the interest
 is money in, and the £7.50 bank charge is under £50: all booked as before.
+
+## Booked without its document (1 Dec 2026)
+
+The user's ruling of 1 Dec 2026, after the accountants' workbooks run: a cost is never held out of the profit and loss
+for want of paper. A bank line of £50 or more with no document is booked to its account with no VAT reclaimed, and its
+receipt or invoice (over £250, a VAT-registered client's full VAT invoice) is still asked for.
+
+| Account | 4 Nov | Now | Rule |
+|---|---|---|---|
+| 7502 Telephone and Internet | 0.00 (held in 9998) | 54.00 | Booked to its account with no VAT reclaimed; the document is still asked for. |
+| 9998 Suspense | | none | Nothing is held there now. |

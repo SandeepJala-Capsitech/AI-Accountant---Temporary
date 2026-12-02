@@ -110,6 +110,11 @@ class BusinessSettings(BaseModel):
     nature_of_business: str = ""               # what the business does, as the firm describes it
     sic_code: str = ""                         # its SIC code, if the firm gave one
     related_companies: tuple[str, ...] = ()    # companies under the same ownership, as the client lists them
+    firm_fees: tuple[str, ...] = ()            # the names the firm's own fees show under on bank lines (the firm's
+                                               # setting, LEDGERSYNC_FIRM_FEE_NAMES): always Accountancy Fees
+    # The corporation tax, PAYE and VAT owed when the client's first year began, by account (its opening balances):
+    # an HMRC payment of about that much pays it.
+    taxes_owed_at_start: dict[str, Decimal] = Field(default_factory=dict)
 
 
 class Settlement(BaseModel):

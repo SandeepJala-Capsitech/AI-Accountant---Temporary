@@ -28,7 +28,7 @@ def receipt(gross: str, vat: str = None, vat_no: str = None, account: str = "740
 
 
 def verdict(rule: DocumentRule) -> tuple:
-    return rule.action, rule.reclaim_vat, rule.needs
+    return rule.action, rule.reclaim_vat, rule.needs or rule.wanted
 
 
 def test_the_limits_are_those_the_accountant_chose():
@@ -37,13 +37,13 @@ def test_the_limits_are_those_the_accountant_chose():
 
 @pytest.mark.parametrize("kind,gross,vat_no,expected", [
     ("statement", "49.99", None, ("book", False, None)),
-    ("statement", "50.00", None, ("hold", False, "receipt_or_invoice")),
+    ("statement", "50.00", None, ("book", False, "receipt_or_invoice")),
     ("expense_claim", "84.20", None, ("book", True, None)),   # a claim line is booked as the claim shows it
     ("expense_claim", "20.00", None, ("book", True, None)),
     ("receipt", "120.00", "GB123456789", ("book", True, None)),
     ("receipt", "120.00", None, ("book", True, None)),     # the VAT it prints is reclaimed, number or not
     ("receipt", "250.00", "GB123456789", ("book", True, None)),
-    ("receipt", "250.01", "GB123456789", ("hold", False, "vat_invoice")),
+    ("receipt", "250.01", "GB123456789", ("book", False, "vat_invoice")),
     ("invoice", "300.00", None, ("book", True, None)),
 ])
 def test_document_rule(kind, gross, vat_no, expected):
@@ -78,16 +78,16 @@ def test_a_document_that_is_not_a_vat_invoice_reclaims_nothing():
 @pytest.mark.parametrize("gross,needs", [("250.00", "receipt_or_invoice"), ("250.01", "vat_invoice"),
                                          ("300.00", "vat_invoice")])
 def test_a_bank_line_over_250_with_no_document_needs_a_vat_invoice(gross, needs):
-    assert verdict(document_rule(statement_line(gross), SETTINGS)) == ("hold", False, needs)
+    assert verdict(document_rule(statement_line(gross), SETTINGS)) == ("book", False, needs)
 
 
 def test_an_asset_purchase_is_covered():
-    assert document_rule(statement_line("500.00", "0030"), SETTINGS).action == "hold"
+    assert document_rule(statement_line("500.00", "0030"), SETTINGS).action == "book"
 
 
 @pytest.mark.parametrize("account", ["0030", "0040", "0050", "0055"])   # equipment, furniture, cars, vans
-def test_a_fixed_asset_bought_without_a_document_is_held(account):
-    assert verdict(document_rule(statement_line("100.00", account), SETTINGS)) == ("hold", False, "receipt_or_invoice")
+def test_a_fixed_asset_bought_without_a_document_is_booked_and_its_invoice_asked_for(account):
+    assert verdict(document_rule(statement_line("100.00", account), SETTINGS)) == ("book", False, "receipt_or_invoice")
 
 
 @pytest.mark.parametrize("account", ["1100", "1103", "0031"])   # debtors, prepayments, depreciation
@@ -129,11 +129,29 @@ def test_held_row_posts_gross_to_suspense():
     assert [(l.code, l.debit, l.credit) for l in lines] == [("9998", D("240.00"), 0), ("1200", 0, D("240.00"))]
 
 
-def test_a_held_row_that_has_vat_still_posts_no_vat_leg():
+def test_a_receipt_over_250_waiting_for_its_vat_invoice_books_the_cost_with_no_vat_leg():
+    # The user's ruling (1 Dec 2026): a known cost is never kept out of the profit and loss for want of paper. It is
+    # booked to its account, its VAT stays in the cost, and the VAT invoice is asked for.
     tx = receipt("300.00", vat="50.00", vat_no="GB123456789")
     lines = journal_with_rule(tx, 3, document_rule(tx, SETTINGS))
     assert [(l.transaction, l.code, l.debit, l.credit) for l in lines] == [
-        (3, "9998", D("300.00"), 0), (3, "1200", 0, D("300.00"))]
+        (3, "7400", D("300.00"), 0), (3, "1200", 0, D("300.00"))]
+
+
+def test_a_bank_line_with_no_document_is_booked_to_its_account_with_no_vat_and_its_document_asked_for():
+    # 3AM-AN, 4 Green 1 Red, 3D Planning ...: £356k of costs the accountants booked from the bank sat in Suspense.
+    tx = statement_line("240.00", "7500")
+    rule = document_rule(tx, SETTINGS)
+    assert (rule.action, rule.reclaim_vat, rule.wanted) == ("book", False, "receipt_or_invoice")
+    assert [(l.code, l.debit, l.credit) for l in journal_with_rule(tx, 0, rule)] == [
+        ("7500", D("240.00"), 0), ("1200", 0, D("240.00"))]
+
+
+def test_a_client_that_is_not_vat_registered_is_never_asked_for_a_full_vat_invoice():
+    # JEN C Events and Beatty Road aren't VAT registered, yet 25 of their bank lines waited for "a full VAT invoice".
+    not_registered = SETTINGS.model_copy(update={"vat_registered": False})
+    assert document_rule(statement_line("500.00"), not_registered).wanted == "receipt_or_invoice"
+    assert document_rule(receipt("300.00", vat="50.00", vat_no="GB1"), not_registered).wanted == "receipt_or_invoice"
 
 
 def test_a_held_refund_reverses_the_legs():
@@ -182,8 +200,8 @@ def parked(gross: str, code: str = "account_unclear", direction: str = "out", do
 
 @pytest.mark.parametrize("gross,expected", [
     ("49.99", ("book", False, None)),
-    ("50.00", ("hold", False, "receipt_or_invoice")),
-    ("300.00", ("hold", False, "vat_invoice")),
+    ("50.00", ("book", False, "receipt_or_invoice")),
+    ("300.00", ("book", False, "vat_invoice")),
 ])
 def test_a_purchase_parked_in_suspense_as_unclear_falls_under_the_document_rule(gross, expected):
     assert verdict(document_rule(parked(gross), SETTINGS)) == expected
@@ -215,7 +233,7 @@ def test_a_held_unclear_line_posts_to_suspense_and_the_bank():
 
 def test_a_purchase_a_person_books_without_its_document_is_booked_with_no_vat():
     held = statement_line("120.00")
-    assert verdict(document_rule(held, SETTINGS)) == ("hold", False, "receipt_or_invoice")
+    assert verdict(document_rule(held, SETTINGS)) == ("book", False, "receipt_or_invoice")
     booked = held.model_copy(update={"without_document": "Receipt lost; client confirms hand tools"})
     rule = document_rule(booked, SETTINGS)
     assert verdict(rule) == ("book", False, None)
@@ -256,9 +274,10 @@ def test_a_payment_worded_as_a_deposit_pays_its_invoice_and_is_not_held():
     def deposit(words):
         return Transaction(document_type="statement", direction="out", gross="3600.00", account_code="0055",
                            date="2026-04-03", counterparty="Southern Van Centre", document_ref="line", description=words)
-    for words, action in (("Southern Van Centre, deposit on van", "book"), ("Southern Van Centre", "hold")):
+    for words, wanted in (("Southern Van Centre, deposit on van", None), ("Southern Van Centre", "vat_invoice")):
         _, line = match([normalise(t, settings) for t in (van, deposit(words))], settings)
-        assert line.paid_against == "2100" and document_rule(line, settings).action == action
+        rule = document_rule(line, settings)
+        assert line.paid_against == "2100" and (rule.action, rule.wanted) == ("book", wanted)
 
 
 def _line(kind, account, gross, description="x", **kw):
@@ -278,8 +297,8 @@ def test_a_mileage_claim_is_its_own_record():
 
 def test_business_rates_are_never_asked_for_a_vat_invoice():
     rates = document_rule(_line("statement", "7103", "310.00", "Rushmoor BC, business rates"), SETTINGS)
-    assert (rates.action, rates.needs) == ("hold", "receipt_or_invoice")
-    assert document_rule(_line("statement", "7500", "310.00"), SETTINGS).needs == "vat_invoice"
+    assert (rates.action, rates.wanted) == ("book", "receipt_or_invoice")
+    assert document_rule(_line("statement", "7500", "310.00"), SETTINGS).wanted == "vat_invoice"
 
 
 # ─── VAT a person entered or confirmed ─────────────────────────────────────────
@@ -288,7 +307,7 @@ def test_vat_a_person_entered_is_reclaimed_where_the_rules_alone_would_hold_the_
     # A £547.84 receipt for phones: over £250 and not a VAT invoice, so held; with the VAT a person typed, booked.
     # (A hotel stay in the UK is booked with its VAT at once: hotel_vat.)
     held = receipt("547.84", vat="91.31", account="7502", not_vat_invoice=True)
-    assert verdict(document_rule(held, SETTINGS)) == ("hold", False, "vat_invoice")
+    assert verdict(document_rule(held, SETTINGS)) == ("book", False, "vat_invoice")
     theirs = receipt("547.84", vat="91.31", account="7502", not_vat_invoice=True, vat_confirmed=True)
     rule = document_rule(theirs, SETTINGS)
     assert (verdict(rule), rule.confirmed) == (("book", True, None), True) and "person" in rule.reason
@@ -311,7 +330,7 @@ def test_confirming_changes_nothing_where_the_rules_reclaim_already_or_there_is_
     assert (verdict(none), none.confirmed) == (("book", False, None), False)
 
 
-def test_a_receipt_over_250_that_shows_no_vat_is_booked_whole_and_one_that_shows_vat_is_held():
+def test_a_receipt_over_250_that_shows_no_vat_is_booked_whole_and_one_that_shows_vat_asks_for_its_invoice():
     # A £447.28 hotel stay abroad, booked through Booking.com: no UK VAT on it, so no VAT invoice would add anything.
     # The receipt is the record of the cost. (A stay in the UK carries VAT, booked now: the test below.)
     stay = receipt("447.28", account="7402", description="Booking.com, hotel stay", abroad=True)
@@ -319,8 +338,8 @@ def test_a_receipt_over_250_that_shows_no_vat_is_booked_whole_and_one_that_shows
     assert (verdict(rule), rule.large_no_vat) == (("book", False, None), True)
     lines = {l.code: l.debit for l in journal_with_rule(stay, 0, rule)}
     assert lines["7402"] == D("447.28") and "9998" not in lines and "2201" not in lines
-    assert verdict(document_rule(receipt("447.28", vat="74.55"), SETTINGS)) == ("hold", False, "vat_invoice")
-    assert verdict(document_rule(statement_line("447.28"), SETTINGS)) == ("hold", False, "vat_invoice")   # no receipt
+    assert verdict(document_rule(receipt("447.28", vat="74.55"), SETTINGS)) == ("book", False, "vat_invoice")
+    assert verdict(document_rule(statement_line("447.28"), SETTINGS)) == ("book", False, "vat_invoice")   # no receipt
 
 
 def test_a_uk_hotel_stay_without_its_vat_invoice_has_the_vat_reclaimed_now():
@@ -392,9 +411,9 @@ def test_a_fare_is_zero_rated_so_it_is_never_held_for_a_vat_invoice():
     assert verdict(document_rule(abroad, SETTINGS)) == ("book", False, None)
     # with no receipt at all, a fare over £250 still wants one, but not a VAT invoice
     line = ready(document_type="statement", gross=D("447.28"), account_code="7400", description="BRITISH AIRWAYS flight")
-    assert verdict(document_rule(line, SETTINGS)) == ("hold", False, "receipt_or_invoice")
+    assert verdict(document_rule(line, SETTINGS)) == ("book", False, "receipt_or_invoice")
     # anything else that size showing VAT is still held for its VAT invoice
-    assert verdict(document_rule(receipt("447.28", vat="74.55", description="Laptop"), SETTINGS)) == ("hold", False, "vat_invoice")
+    assert verdict(document_rule(receipt("447.28", vat="74.55", description="Laptop"), SETTINGS)) == ("book", False, "vat_invoice")
 
 
 def test_a_claim_line_with_no_receipt_is_booked_as_the_claim_shows_it_and_says_a_document_is_wanted():
@@ -409,7 +428,7 @@ def test_a_claim_line_with_no_receipt_is_booked_as_the_claim_shows_it_and_says_a
     assert document_rule(small, SETTINGS).unbacked is False
     assert document_rule(ready(document_type="expense_claim", gross=D("20.00"), vat=D("3.33"), account_code="7500"),
                          SETTINGS).unbacked is True
-    assert verdict(document_rule(statement_line("457.20"), SETTINGS)) == ("hold", False, "vat_invoice")   # a bank line waits
+    assert verdict(document_rule(statement_line("457.20"), SETTINGS)) == ("book", False, "vat_invoice")   # a bank line waits
 
 
 # VAT a bank file states (user, 26 Nov 2026): an accountant's working sheet gives each bank line's VAT. The sheet is
@@ -429,9 +448,39 @@ def test_vat_the_bank_file_states_is_reclaimed_from_the_line(gross, vat):
 
 def test_vat_on_a_bank_line_not_read_from_the_files_vat_columns_is_not_reclaimed_from_it():
     line = ready(document_type="statement", gross=D("118.80"), vat=D("19.80"), account_code="8201", direction="out")
-    assert verdict(document_rule(line, SETTINGS)) == ("hold", False, "receipt_or_invoice")
+    assert verdict(document_rule(line, SETTINGS)) == ("book", False, "receipt_or_invoice")
 
 
-def test_a_bank_line_with_no_vat_stated_is_still_held_for_its_document():
-    assert verdict(document_rule(statement_line("118.80", "8201"), SETTINGS)) == ("hold", False,
+def test_a_bank_line_with_no_vat_stated_still_asks_for_its_document():
+    assert verdict(document_rule(statement_line("118.80", "8201"), SETTINGS)) == ("book", False,
                                                                                    "receipt_or_invoice")
+
+
+def test_a_bank_line_that_may_pay_a_document_already_in_the_books_is_held_until_linked():
+    # Booked from the bank line, it would count the cost twice: once from the line, once from its invoice (an undated
+    # Brightline invoice the £240 payment can't be matched to until it is dated).
+    from ledgersync.models import Settlement
+    may_pay = statement_line("240.00").model_copy(update={"candidates": [[Settlement(ref="i", amount=D("240.00"),
+                                                                                    kind="invoice")]]})
+    rule = document_rule(may_pay, SETTINGS)
+    assert (rule.action, rule.reclaim_vat, rule.needs) == ("hold", False, "receipt_or_invoice")
+    assert "twice" in rule.reason
+    assert document_rule(statement_line("240.00"), SETTINGS).action == "book"   # nothing it may pay: booked
+
+
+def test_a_bank_line_whose_only_candidate_is_the_balance_brought_forward_unitemised_is_booked():
+    # 2102 Commodities opened owing £968 not itemised into invoices: matching offers that balance to every payment, so
+    # held on it, every cost of £50 or more would wait again. Only a real document holds a line.
+    from ledgersync.models import Settlement
+    rest = [[Settlement(ref="ob-rest-out", amount=D("968.00"), kind="invoice")]]
+    rule = document_rule(statement_line("98.30", "7901").model_copy(update={"candidates": rest}), SETTINGS)
+    assert (rule.action, rule.wanted) == ("book", "receipt_or_invoice")
+
+
+def test_a_person_can_book_a_line_held_because_it_may_pay_a_document_without_one():
+    from ledgersync.models import Settlement
+    may_pay = statement_line("240.00").model_copy(update={
+        "candidates": [[Settlement(ref="i", amount=D("240.00"), kind="invoice")]],
+        "without_document": "Not that invoice: a different job, no receipt"})
+    rule = document_rule(may_pay, SETTINGS)
+    assert (rule.action, rule.reclaim_vat, rule.waived) == ("book", False, True)

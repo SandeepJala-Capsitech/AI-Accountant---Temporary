@@ -270,6 +270,8 @@ const ISSUE_TITLES: Record<string, string> = {
   vat_confirmed: 'VAT reclaimed on your say', vat_from_file: 'VAT from the bank file', vat_implied: 'VAT worked out', document_wanted: 'Invoice needed', hotel_vat: 'Invoice needed',
   payroll_person: 'Check this person\'s pay', meal_recoded: 'Booked to Subsistence', payroll_total: 'Payroll doesn\'t add up', cis_deducted: 'CIS deducted', payout_report: 'Payout report needed', personal: 'Looks personal', for_the_trade: 'Kept for the business', subtotal_only: 'Total not printed',
   not_claimed: 'Not claimed', claim_receipts_unclear: "Can't tell which charges",
+  transfer_unmatched: 'Not on the other statement', hmrc_account: 'HMRC payment recoded', hmrc_which_tax: 'Which tax?',
+  not_vat_registered: 'Not VAT registered', shares_unconfirmed: 'Shares or a loan?',
 }
 
 export const issueTitle = (code: string) => ISSUE_TITLES[code] ?? 'Check this'

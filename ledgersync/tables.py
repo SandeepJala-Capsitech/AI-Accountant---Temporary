@@ -346,8 +346,9 @@ def statement(table: Table, account_kind: Optional[str]) -> Optional[Statement]:
             return None   # the balances don't follow the amounts either way
         elif account_kind is None:
             return None
-        if against and explicit:
+        if against and explicit and account_kind != "credit_card":
             return None   # the file says the direction: a balance that disagrees is not to be trusted
+        # (on a card it doesn't disagree: its balance is what is owed, which grows with the spending paid out)
 
     card = account_kind == "credit_card" and not explicit
     flip = False
@@ -363,7 +364,8 @@ def statement(table: Table, account_kind: Optional[str]) -> Optional[Statement]:
             positives = sum(raw[n] > 0 for n in keep)
             flip = positives >= len(keep) - positives   # mostly positive: spending written positive, as Amex does
     elif has_balances:
-        flip = against   # the balance falls by a positive amount: it is money out
+        # the balance falls by a positive amount: it is money out. Paid in and paid out columns keep their own say.
+        flip = against and not explicit
     elif account_kind is None and not explicit:
         return None   # one amount column, no balance, and not known whether it is a bank account or a card
 

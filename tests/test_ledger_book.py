@@ -35,7 +35,7 @@ def stationery():
 
 
 def travel_line():
-    """A £240.00 travel payment on the bank statement with no receipt behind it: held in Suspense."""
+    """A £240.00 travel payment on the bank statement with no receipt behind it: booked, its receipt asked for."""
     return row(date=date(2025, 7, 1), gross=D("240.00"), account_code="7400", document_type="statement",
                counterparty="Trainline")
 
@@ -79,14 +79,13 @@ def test_post_twice_posts_nothing_second_time(store, records, acme):
     assert counts(records) == (3, 1)
 
 
-def test_held_payment_posts_to_suspense(store, records, acme):
+def test_a_payment_without_its_document_posts_to_its_account(store, records, acme):
+    # booked with no VAT reclaimed, its document still asked for (the user's ruling, 1 Dec 2026)
     add_rows(store, acme, travel_line())
     ledger_book.post(store, records, acme, YEAR_1)
     tb = ledger_book.posted_trial_balance(store, records, acme, YEAR_1)
-    assert (net(tb, "9998"), net(tb, "1200"), net(tb, "7400")) == (D("240.00"), D("-240.00"), 0)
-    [item] = tb.suspense
-    assert (item.row_id, item.gross, item.needs) == (first_row_id(store, acme), D("240.00"), "receipt_or_invoice")
-    assert item.description == "x"
+    assert (net(tb, "9998"), net(tb, "1200"), net(tb, "7400")) == (0, D("-240.00"), D("240.00"))
+    assert tb.suspense == []
 
 
 def test_excluding_row_after_post_reverses_it(store, records, acme):
@@ -213,10 +212,10 @@ def test_posted_trial_balance_includes_opening(store, records, acme):
 YEAR_2 = date(2026, 4, 1)
 
 
-def test_a_payment_no_longer_held_stays_in_suspense_until_posted(store, records, acme):
-    add_rows(store, acme, travel_line())
+def test_a_payment_moved_out_of_suspense_stays_there_until_posted(store, records, acme):
+    add_rows(store, acme, travel_line().model_copy(update={"account_code": "9998"}))   # its account unclear
     ledger_book.post(store, records, acme, YEAR_1)
-    store.patch_row(acme, first_row_id(store, acme), {"document_type": "receipt"})   # a receipt under £250: books
+    store.patch_row(acme, first_row_id(store, acme), {"account_code": "7400"})   # a person codes it
     [item] = ledger_book.posted_trial_balance(store, records, acme, YEAR_1).suspense
     assert (item.gross, item.needs, item.description) == (D("240.00"), None, "x")
     ledger_book.post(store, records, acme, YEAR_1)

@@ -92,3 +92,10 @@ The posted trial balance's `suspense` list holds two items:
    as a debit, a payment on account. This case only needs it to be exempt.
 2. **The Amazon line is held although it might be several small items.** The rule goes by the line's gross, and
    the line is all there is.
+
+## Booked without its document (1 Dec 2026)
+
+The user's ruling of 1 Dec 2026, after the accountants' workbooks run: a cost is never held out of the profit and loss
+for want of paper. A bank line of £50 or more with no document (or a receipt over £250 that isn't a full VAT invoice)
+is booked to its account with no VAT reclaimed, and the document is still asked for: the questions below are the same.
+Brightline's £240.00 is on 7500 Printing and Amazon's £50.00 on 7504 Office Stationery, not £290.00 in 9998.

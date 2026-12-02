@@ -17,6 +17,10 @@ from .checks import OWED_TO, issue, normalise
 from .models import BOUGHT, DOCUMENT_TYPES, BusinessSettings, Direction, Transaction
 from .money import VatTreatment, to_money, vat_in_gross
 
+ACCOUNTANCY, PETTY_CASH = "7601", "1230"
+# What a bank line drawing cash says: a withdrawal at a cash machine or the counter.
+_CASH = re.compile(r"\b(cash|atm|cashpoint|withdrawal|lnk)\b", re.IGNORECASE)
+
 
 def parse_date(text) -> Optional[dt.date]:
     """ISO or UK day-first dates; None when absent or unreadable."""
@@ -248,8 +252,11 @@ def _recoded(code: str, row: dict, settings: BusinessSettings) -> str:
     account = BY_CODE.get(code)
     if account is None:
         return code
-    loose = code == SUSPENSE or account.type in (AccountType.INCOME, AccountType.EXPENSE)
     names = (row.get("counterparty"), row.get("description"))
+    if _document_type(row) == "statement" and related(settings.firm_fees, *names):
+        # The firm's own fees, under the name they show on its clients' bank lines (the firm's setting).
+        return ACCOUNTANCY
+    loose = code == SUSPENSE or account.type in (AccountType.INCOME, AccountType.EXPENSE)
     owners = code == LOANS and _document_type(row) == "statement"   # a mortgage payment, read as a loan repayment
     if (_document_type(row) == "statement" and (loose or code == LOANS)
             and related(settings.related_companies, *names)):
@@ -316,6 +323,11 @@ def to_transactions(rows: list[dict], source: str, settings: BusinessSettings, o
         if recoded != code:
             issues = [i for i in issues if i.code != "account_unclear"]
             code = recoded
+        if (code == PETTY_CASH and _document_type(row) == "statement"
+                and not _CASH.search(f"{row.get('description') or ''} {row.get('counterparty') or ''}")):
+            # Petty Cash is cash drawn from the bank: a payment to anyone else (DEBITAM, the firm's fee) is not.
+            issues.append(issue("account_unclear", "Account unclear: put in Suspense. Choose one."))
+            code = SUSPENSE
         vat, net = _printed_vat(row, to_money(row.get("vat")), printed), to_money(row.get("document_net"))
         kind = _document_type(row)
         statement = kind == "statement"

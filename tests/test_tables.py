@@ -130,6 +130,17 @@ def test_a_card_whose_balance_runs_against_its_amounts_opens_at_the_right_balanc
     assert [l.direction for l in s.lines] == ["out", "out"] and s.opening_balance == Decimal("-100.00")
 
 
+def test_a_card_with_paid_in_and_paid_out_and_the_amount_owed_as_its_balance_is_read():
+    # 3D Planning's American Express card: spending as paid out, repayments as paid in, the balance what is owed. A
+    # card's balance grows with its spending; it doesn't contradict the columns (1,016 lines went to the model, which
+    # returned an empty answer, and the file failed).
+    s = lines_of("Date,Description,Paid out,Paid in,Balance\n07/03/2024,PAYMENT RECEIVED - THANK YOU,,1946.94,4542.71\n"
+                 "08/03/2024,SEVENOAKS PARKING,115.10,,4657.81\n09/03/2024,MCDONALDS,10.27,,4668.08\n", "credit_card")
+    assert [(l.direction, l.amount) for l in s.lines] == [
+        ("in", Decimal("1946.94")), ("out", Decimal("115.10")), ("out", Decimal("10.27"))]
+    assert (s.opening_balance, s.closing_balance) == (Decimal("6489.65"), Decimal("4668.08"))
+
+
 def test_paid_in_and_paid_out_columns_are_never_flipped_by_the_balance():
     assert lines_of("Date,Details,Paid out,Paid in,Balance\n03/04/2023,RENT,120.00,,1120.00\n"
                     "05/04/2023,FEE,5.00,,1125.00\n") is None

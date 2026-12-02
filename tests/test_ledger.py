@@ -220,9 +220,9 @@ def test_fixing_a_misread_amount_clears_the_statement_gap(store):
                                                    row(**line, gross="30.00", balance="900.00", document_ref="l2")])
     second = store.rows(client.id)[1].id
     built = ledger.change_row(store, client.id, second, RowPatch(gross="80.00"))
-    # (an £80 bank line with no document is held, which the row says; the statement gap is what clears)
+    # (an £80 bank line with no document wants one, which the row says; the statement gap is what clears)
     assert (built.uploads[0].statement.status, [i.code for i in built.transactions[1].issues]) == (
-        "ok", ["needs_document"])
+        "ok", ["document_wanted"])
 
 
 def test_an_archived_clients_rows_cannot_change(store):

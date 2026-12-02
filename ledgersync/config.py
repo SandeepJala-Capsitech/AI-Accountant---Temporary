@@ -11,7 +11,7 @@ ENV_FILE = Path(__file__).resolve().parent.parent / ".env"   # git-ignored; see 
 ENV_NAMES = (
     "LEDGERSYNC_HOST", "LEDGERSYNC_PORT", "LEDGERSYNC_RELOAD", "LEDGERSYNC_WARMUP", "LEDGERSYNC_CORS_ORIGINS",
     "LEDGERSYNC_MAX_UPLOAD_MB", "LEDGERSYNC_MAX_PDF_PAGES", "LEDGERSYNC_MAX_PARALLEL_JOBS", "LEDGERSYNC_LOG_LEVEL",
-    "LEDGERSYNC_BUSINESS_NAME",
+    "LEDGERSYNC_BUSINESS_NAME", "LEDGERSYNC_FIRM_FEE_NAMES",
     "OPENROUTER_API_KEY", "OPENROUTER_MODEL", "OPENROUTER_CHAT_MODEL", "OPENROUTER_BASE_URL", "OPENROUTER_MAX_OUTPUT_TOKENS",
     "OPENROUTER_PROVIDERS", "OPENROUTER_QUANTIZATIONS",
     "OPENROUTER_TIMEOUT", "OPENROUTER_TOTAL_TIMEOUT", "OPENROUTER_REASONING_EFFORT", "OPENROUTER_MAX_IMAGES",
@@ -100,6 +100,8 @@ class Settings:
     groq_max_output_tokens: int = 8192
     health_ttl: float = 300.0
     business_name: str = ""
+    # The names the firm's own fees show under on its clients' bank lines ("DEBITAM"): always Accountancy Fees.
+    firm_fee_names: tuple[str, ...] = ()
     # Everything is kept in MongoDB; the API refuses to start without the address.
     mongodb_uri: str = ""                 # e.g. "mongodb://localhost:27017"
     mongodb_db_name: str = "ledgersync"
@@ -199,4 +201,5 @@ class Settings:
             auth_password=env.get("LEDGERSYNC_AUTH_PASSWORD", "").strip(),
             auth_secret=env.get("LEDGERSYNC_AUTH_SECRET", "").strip(),
             session_days=max(1, _number(env, "LEDGERSYNC_SESSION_DAYS", d.session_days)),
+            firm_fee_names=tuple(n.strip() for n in env.get("LEDGERSYNC_FIRM_FEE_NAMES", "").split(",") if n.strip()),
         )

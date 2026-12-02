@@ -204,3 +204,10 @@ def test_sign_in_is_off_by_default_and_on_with_both_credentials():
                            "LEDGERSYNC_AUTH_SECRET": "x" * 32, "LEDGERSYNC_SESSION_DAYS": "3"})
     assert s.auth_required and s.auth_username == "sandeep" and s.session_days == 3
     assert "pw" not in repr(s) and "x" * 32 not in repr(s)
+
+
+def test_the_names_the_firms_own_fees_show_under_on_bank_lines():
+    # The firm's fees reach five clients' statements as "DEBITAM": the accountant codes them Accountancy Fees.
+    assert Settings.from_env({}).firm_fee_names == ()
+    s = Settings.from_env({"LEDGERSYNC_FIRM_FEE_NAMES": "DEBITAM, Acting Office ,"})
+    assert s.firm_fee_names == ("DEBITAM", "Acting Office")

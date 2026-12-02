@@ -3,13 +3,14 @@ and per-row validation."""
 import json
 import logging
 import re
+from collections import Counter
 from typing import TYPE_CHECKING, List, Literal, Optional
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 from pydantic.json_schema import SkipJsonSchema
 
 from .accounts import choosable, model_accounts
-from .errors import ModelError
+from .errors import ModelError, ModelTimeout
 from .models import BOUGHT, DOCUMENT_TYPES, Bought
 
 if TYPE_CHECKING:
@@ -199,6 +200,7 @@ class TransactionExtractionResult(BaseModel):
 
 _FIELDS = AccountingTransaction.model_fields
 CODING_BATCH = 50   # lines of a statement read in code per coding request
+STALLED_BATCHES = 3   # coding requests in a row gone unanswered, after which the model is taken to have stopped
 
 
 class CodedLine(BaseModel):
@@ -220,6 +222,11 @@ class CodedLines(BaseModel):
 
 _ACCOUNT_WORDS = {"current": "a current account", "savings": "a savings account", "credit_card": "a credit card",
                   "petty_cash": "petty cash"}
+
+
+def _wording(text: str) -> str:
+    """A line's words without its references, dates and amounts: the words of three letters or more with no digit."""
+    return " ".join(w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) > 2 and not any(c.isdigit() for c in w))
 
 
 class TransactionExtractor:
@@ -248,10 +255,28 @@ class TransactionExtractor:
     def code_statement(self, statement: "Statement", account_kind: Optional[str]) -> TransactionExtractionResult:
         """The rows of a statement read in code (tables.statement): each line's date, amount, direction, balance and
         currency as the file states them, and only its account, payee and alternatives from the model, CODING_BATCH
-        lines a request at low thinking. A line the answer leaves out is on Suspense, with a warning."""
+        lines a request at low thinking. A line the answer leaves out is on Suspense, with a warning. A batch whose
+        answer is unusable (empty, not JSON, cut off) is asked again once; if that fails too its lines go on Suspense
+        with one warning, and the rest of the file is kept. An answer that stalls (ModelTimeout) is treated the same
+        way. Once STALLED_BATCHES batches in a row have gone unanswered, the model is taken to have stopped answering:
+        the lines left go on Suspense with one warning, without asking it, and what was coded is kept. A model that
+        can't be reached at all (ModelUnavailable) still fails the read."""
         lines, rows, warnings, model = statement.lines, [], [], self.client.model
+        stalled = 0   # batches in a row whose answer was unusable
         for start in range(0, len(lines), CODING_BATCH):
             batch = list(enumerate(lines[start:start + CODING_BATCH], start=start + 1))
+            if stalled >= STALLED_BATCHES:
+                first, last = batch[0][1], lines[-1]
+                warnings.append(f"Lines {batch[0][0]} to {len(lines)} ({first.date:%d %b %Y} to {last.date:%d %b %Y}) "
+                                f"were not coded: the AI model stopped answering ({STALLED_BATCHES} requests in a row "
+                                "went unanswered). They are on Suspense for a person to code, or read the file again.")
+                rows.extend(AccountingTransaction(
+                    description=line.text, date=line.date.isoformat(), amount=float(line.amount),
+                    direction=line.direction, account="9998", currency=line.currency,
+                    vat=float(line.vat) if line.vat is not None else None, vat_from_file=line.vat is not None,
+                    document_type="statement",
+                    balance=float(line.balance) if line.balance is not None else None) for line in lines[start:])
+                break
             listed = "\n".join(f"{n} | {line.date.isoformat()} | {line.direction} | {line.amount:.2f} | "
                                f"{f'{line.kind} ' if line.kind else ''}{line.text}"
                                f"{f' | note: {line.note}' if line.note else ''}" for n, line in batch)
@@ -260,13 +285,27 @@ class TransactionExtractor:
             messages = [{"role": "system", "content": self._coding_instructions()},
                         {"role": "user", "content": f"A statement of {whose}.\n{heading}"
                                                     f"<lines>\nn | date | in/out | amount | text\n{listed}\n</lines>"}]
-            raw = self.client.chat_json(messages, CodedLines.model_json_schema(), reasoning_effort="low")
-            host = getattr(raw, "host", None)
-            model = f"{self.client.model} via {host}" if host else self.client.model
-            coded = self._coded(raw)
+            coded, failed = None, None
+            for _ in range(2):
+                try:
+                    raw = self.client.chat_json(messages, CodedLines.model_json_schema(), reasoning_effort="low")
+                    coded = self._coded(raw)
+                    break
+                except (ModelError, ModelTimeout) as exc:
+                    failed = exc
+            unusable = coded is None
+            stalled = stalled + 1 if unusable else 0
+            if unusable:
+                coded = {}
+                warnings.append(f"Lines {batch[0][0]} to {batch[-1][0]} ({batch[0][1].date:%d %b %Y} to "
+                                f"{batch[-1][1].date:%d %b %Y}) were not coded: the AI model's answer was unusable "
+                                f"twice ({failed}). They are on Suspense for a person to code.")
+            else:
+                host = getattr(raw, "host", None)
+                model = f"{self.client.model} via {host}" if host else self.client.model
             for n, line in batch:
                 answer = coded.get(n)
-                if answer is None:
+                if answer is None and not unusable:
                     warnings.append(f"Line {n} ({line.date:%d %b %Y}, {line.amount:,.2f}) was not coded by the AI "
                                     "model: it is on Suspense for a person to code.")
                 rows.append(AccountingTransaction(
@@ -277,10 +316,76 @@ class TransactionExtractor:
                     alternatives=answer.alternatives if answer else [], bought=answer.bought if answer else None,
                     people=answer.people if answer else None,
                     balance=float(line.balance) if line.balance is not None else None))
+        rows = self._payees_again(rows, statement, account_kind)
         return TransactionExtractionResult(
             data=rows, warnings=warnings, model=model,
             opening_balance=float(statement.opening_balance) if statement.opening_balance is not None else None,
             closing_balance=float(statement.closing_balance) if statement.closing_balance is not None else None)
+
+    def _payees_again(self, rows: list["AccountingTransaction"], statement: "Statement",
+                      account_kind: Optional[str]) -> list["AccountingTransaction"]:
+        """The rows, each payee whose lines the batches coded to different accounts coded again, its lines shown to the
+        model together: each batch of fifty is coded on its own, so one payee's monthly bill could be coded four ways
+        (3D Planning's Trooli broadband: Postage, Software, Subsistence and Suspense). CODING_BATCH lines a request,
+        a payee's lines kept together where they fit; an unusable answer keeps the first coding. Where two thirds or
+        more of a payee's lines already agree, the rest take their account and the model isn't asked: asked again as a
+        whole, it once put all of Beatty Road's leaseholders' service charges, coded Sales, on Rent Income."""
+        groups: dict[tuple[str, str], list[int]] = {}
+        for i, row in enumerate(rows):
+            payee = " ".join(re.sub(r"[^a-z0-9]+", " ", (row.counterparty or "").lower()).split())
+            if payee:   # one payee's lines worded alike (references aside) are one kind of thing: a bank is the payee
+                # of its fees and of its currency conversions, which are not (2102 Commodities' Revolut)
+                groups.setdefault((payee, _wording(statement.lines[i].text)), []).append(i)
+        out = list(rows)
+        mixed = []
+        for ix in groups.values():
+            counts = Counter(rows[i].account for i in ix)
+            if len(ix) < 2 or len(counts) < 2:
+                continue
+            top, agree = counts.most_common(1)[0]
+            if agree * 3 >= len(ix) * 2:
+                for i in ix:
+                    if out[i].account != top:
+                        out[i] = out[i].model_copy(update={"account": top})
+            else:
+                mixed.append(ix)
+        requests: list[list[int]] = []
+        for ix in mixed:
+            for start in range(0, len(ix), CODING_BATCH):
+                part = ix[start:start + CODING_BATCH]
+                if requests and len(requests[-1]) + len(part) <= CODING_BATCH:
+                    requests[-1].extend(part)
+                else:
+                    requests.append(list(part))
+        whose = _ACCOUNT_WORDS.get(account_kind or "", "the business's bank account")
+        for ask in requests:
+            listed = "\n".join(f"{i + 1} | {line.date.isoformat()} | {line.direction} | {line.amount:.2f} | "
+                               f"{f'{line.kind} ' if line.kind else ''}{line.text} | first coded {rows[i].account[:4]}"
+                               f"{f' | note: {line.note}' if line.note else ''}"
+                               for i, line in ((i, statement.lines[i]) for i in ask))
+            messages = [{"role": "system", "content": self._coding_instructions()},
+                        {"role": "user", "content": (
+                            f"Lines of a statement of {whose}, from payees whose lines were coded to different "
+                            "accounts. One payee's lines are almost always the same kind of cost or income: code each "
+                            "line by what it is, giving a payee's lines the same account unless their own text shows "
+                            "they are different things. Each line says the account it was first given: keep the one "
+                            "most of a payee's lines were given when it fits what the payee is."
+                            "\n<lines>\nn | date | in/out | amount | text\n"
+                            f"{listed}\n</lines>")}]
+            coded = None
+            for _ in range(2):
+                try:
+                    coded = self._coded(self.client.chat_json(messages, CodedLines.model_json_schema(),
+                                                              reasoning_effort="medium"))
+                    break
+                except (ModelError, ModelTimeout):
+                    continue
+            for i in ask if coded else []:
+                answer = coded.get(i + 1)
+                if answer is not None:
+                    out[i] = out[i].model_copy(update={"account": answer.account,
+                                                       "alternatives": answer.alternatives})
+        return out
 
     def _coding_instructions(self) -> str:
         return ("The lines of a bank or card statement are listed below, each with its number, date, direction and "

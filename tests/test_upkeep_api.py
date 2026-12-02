@@ -74,7 +74,7 @@ def test_a_receipt_uploaded_outside_the_chat_clears_its_question(api, mongo_stor
     [question] = client.get(f"/api/clients/{cid}/questions").json()
     assert question["kind"] == "receipt_or_invoice"
     posted = client.get(f"/api/clients/{cid}/years/{YEAR}/posted-trial-balance").json()
-    assert [s["gross"] for s in posted["suspense"]] == ["86.40"] and posted["unposted_changes"] == 0
+    assert posted["suspense"] == [] and posted["unposted_changes"] == 0   # booked, its receipt still asked for
 
     receipt = manual(client, cid, SCREWFIX_RECEIPT)
     assert client.get(f"/api/clients/{cid}/questions").json() == []

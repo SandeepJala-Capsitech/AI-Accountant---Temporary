@@ -90,7 +90,7 @@ def test_each_specialist_keeps_the_rules_of_its_own_work_and_not_the_others():
     assert [has(n, boxes) for n in SPECIALISTS] == [False, False, True, False]
     # what the rules already do is for all of them, less the lines about tools one doesn't have
     for name in SPECIALISTS:
-        assert has(name, "is held in 1250 Payment Processor Clearing") and has(name, "issue unusual_account")
+        assert has(name, "is booked to 4000 Sales as") and has(name, "issue unusual_account")
     totals = "use the account's line in get_trial_balance"
     assert [has(n, totals) for n in SPECIALISTS] == [False, False, True, True]
     asking = "Use ask_user only for what the evidence can't settle"
