@@ -29,7 +29,8 @@ def bank_codes(client: Client) -> tuple[str, ...]:
 
 def settings_for(client: Client) -> BusinessSettings:
     """How a client's rows are booked: its name (whose books), its VAT registration and kind of business, and its
-    bank accounts and cards. Its first current account is the default bank (its first account if it has none)."""
+    bank accounts and cards, the memories it has not forgotten and the end of its last closed year. Its first
+    current account is the default bank (its first account if it has none)."""
     codes = bank_codes(client)
     default = next((a.code for a in client.bank_accounts if a.kind == "current"), codes[0])
     return BusinessSettings(business_name=client.name, vat_registered=client.vat_registered,
@@ -38,7 +39,9 @@ def settings_for(client: Client) -> BusinessSettings:
                             owners=owner_slots_of(client), owner_names=tuple(name for _, name in owners_of(client)),
                             books_start=year_bounds(client.first_year_end, 0)[0],
                             capitalise_from=client.capitalise_from, nature_of_business=client.nature_of_business,
-                            sic_code=client.sic_code, related_companies=tuple(client.related_companies))
+                            sic_code=client.sic_code, related_companies=tuple(client.related_companies),
+                            memories=tuple(m for m in client.memories if m.forgotten_at is None),
+                            closed_until=client.closed_years[-1].end if client.closed_years else None)
 
 
 def bank_choices(client: Client, upload_bank: Optional[str] = None) -> tuple[str, ...]:

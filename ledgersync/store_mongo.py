@@ -22,8 +22,10 @@ from typing import Iterator, Optional
 import pymongo
 from pymongo import MongoClient, ReturnDocument
 
+from . import memory as memory_rules
 from .errors import ChangedMeanwhile, ClientArchived, NotFound
-from .models import BankAccount, Client, ClientFields, ClosedYear, OpeningBalances, Owner, Transaction
+from .models import (BankAccount, Client, ClientFields, ClosedYear, Memory, MemoryDraft, OpeningBalances, Owner,
+                     Transaction)
 from .rows import EDITABLE, OLD_TOTAL, WHOLE_DOCUMENT, StoredRow, now_iso, saved_form
 
 logger = logging.getLogger(__name__)
@@ -65,6 +67,7 @@ _CLIENT_PROJECTION = {
     "sic_code": 1,
     "related_companies": 1,
     "closed_years": 1,
+    "memories": 1,
     "archived_at": 1,
     "created_at": 1,
     "updated_at": 1,
@@ -102,6 +105,7 @@ def _client(doc: dict, earliest: Optional[dt.date] = None) -> Client:
         owners=doc.get("owners") or [],
         related_companies=doc.get("related_companies") or [],
         closed_years=[ClosedYear.model_validate(y) for y in doc.get("closed_years") or []],
+        memories=[Memory.model_validate(m) for m in doc.get("memories") or []],
         archived=doc.get("archived_at") is not None,
         archived_at=doc.get("archived_at"),
         created_at=doc["created_at"],
@@ -410,6 +414,40 @@ class MongoStore:
         if not updated:
             raise NotFound("This client was not found.")
         return self._as_client(updated)
+
+    def add_memory(self, client_id: int, draft: MemoryDraft) -> Memory:
+        """Keeps what a person asked the client to remember: its payee normalised and its words lowercased, with the
+        next memory number and the time. When it replaces another memory, that one is forgotten in the same write.
+        NotFound for an unknown client."""
+        made_at = now_iso()
+        kept = Memory(**{**draft.model_dump(), "payee": memory_rules.payee_key(draft.payee),
+                         "words": tuple(w.strip().lower() for w in draft.words),
+                         "id": self._next_id("memory"), "made_at": made_at})
+        new = kept.model_dump(mode="json")
+        old = {"$cond": [{"$and": [{"$eq": ["$$m.id", kept.replaces]}, {"$eq": ["$$m.forgotten_at", None]}]},
+                         {"$mergeObjects": ["$$m", {"forgotten_at": made_at}]}, "$$m"]}
+        # A pipeline update, so that pushing the new memory and forgetting the one it replaces are one write.
+        res = self.db.clients.update_one({"id": client_id}, [{"$set": {
+            "memories": {"$concatArrays": [{"$map": {"input": {"$ifNull": ["$memories", []]}, "as": "m", "in": old}},
+                                           [new]]},
+            "updated_at": made_at, "revision": {"$add": [{"$ifNull": ["$revision", 0]}, 1]}}}])
+        self._wrote(client_id)
+        if res.matched_count == 0:
+            raise NotFound("This client was not found.")
+        return kept
+
+    def forget_memory(self, client_id: int, memory_id: int) -> Memory:
+        """Forgets a memory: it stays on the client, but is no longer applied. NotFound for an unknown memory or one
+        forgotten already."""
+        now = now_iso()
+        updated = self.db.clients.find_one_and_update(
+            {"id": client_id, "memories": {"$elemMatch": {"id": memory_id, "forgotten_at": None}}},
+            {"$set": {"memories.$.forgotten_at": now, "updated_at": now}, "$inc": {"revision": 1}},
+            projection=_CLIENT_PROJECTION, return_document=ReturnDocument.AFTER)
+        self._wrote(client_id)
+        if not updated:
+            raise NotFound("This memory was not found, or it is forgotten already.")
+        return next(m for m in self._as_client(updated).memories if m.id == memory_id)
 
     # ─── Uploads and rows ──────────────────────────────────────────────────────
 

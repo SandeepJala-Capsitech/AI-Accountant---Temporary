@@ -10,7 +10,8 @@ from ledgersync import books, ledger, posting
 from ledgersync.checks import booked, issue
 from ledgersync.errors import ClientArchived, InvalidInput
 from ledgersync.ledger import assign_codes
-from ledgersync.models import BankAccount, Client, ClientFields, ClientPatch, ManualUpload, RowPatch, Transaction
+from ledgersync.models import (BankAccount, Client, ClientFields, ClientPatch, ClosedYear, ManualUpload, MemoryDraft,
+                               RowPatch, Transaction)
 
 CUBE = ClientFields(name="Business Cube Ltd", business_type="limited_company", contact_name="Jenny Clarke",
                     first_year_end=dt.date(2027, 3, 31))
@@ -514,3 +515,16 @@ def test_a_client_with_two_accounts_is_offered_both_in_edits(store):
         row(document_type="statement", bank_account="1210")])).transactions
     for code in ("1200", "1210"):
         assert ledger.change_row(store, client.id, line.id, RowPatch(account_code=code)).transactions[0].account_code == code
+
+
+def test_settings_carry_the_memories_not_forgotten_and_the_last_closed_year_end(store):
+    client = store.create_client(CUBE)
+    assert ledger.settings_for(store.get_client(client.id)).closed_until is None
+    kept = store.add_memory(client.id, MemoryDraft(payee="BT", account_code="7502", made_by="sam", how="chat"))
+    gone = store.add_memory(client.id, MemoryDraft(payee="Shell", account_code="7300", made_by="sam", how="chat"))
+    store.forget_memory(client.id, gone.id)
+    store.close_year(client.id, ClosedYear(start=YEAR, end=dt.date(2027, 3, 31), closed_at="2027-04-30T00:00:00",
+                                           closing={}))
+    settings = ledger.settings_for(store.get_client(client.id))
+    assert settings.memories == (kept,)
+    assert settings.closed_until == dt.date(2027, 3, 31)

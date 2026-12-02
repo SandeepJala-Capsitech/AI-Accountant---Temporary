@@ -7,7 +7,7 @@ from pymongo import MongoClient
 
 from ledgersync.checks import issue
 from ledgersync.errors import ChangedMeanwhile, ClientArchived, LedgerSyncError, NotFound
-from ledgersync.models import ClientFields, OpeningBalances, OpeningLine, OpenItem, Transaction
+from ledgersync.models import ClientFields, MemoryDraft, OpeningBalances, OpeningLine, OpenItem, Transaction
 from ledgersync.store_mongo import MongoStore, _new_client
 
 pytestmark = pytest.mark.mongo
@@ -525,3 +525,39 @@ def test_a_client_that_is_not_there_is_not_found_inside_a_reading_block_either(m
         assert mongo_store.revision(999) == 0
         created = mongo_store.create_client(CUBE)   # a client made inside the block is found
         assert mongo_store.get_client(created.id).name == CUBE.name
+
+
+def test_a_memory_is_kept_with_the_client_and_forgotten_on_request(mongo_store):
+    client = mongo_store.create_client(CUBE)
+    first = mongo_store.add_memory(client.id, MemoryDraft(payee="TROOLI Ltd", words=(" Phone ",), account_code="7502",
+                                                          made_by="sam", how="chat"))
+    second = mongo_store.add_memory(client.id, MemoryDraft(words=("fuel",), direction="out", account_code="7300",
+                                                           made_by="sam", how="correction", from_row=4))
+    assert (first.payee, first.words, second.id - first.id) == ("trooli", ("phone",), 1)
+    assert first.forgotten_at is None and first.made_at
+    assert mongo_store.get_client(client.id).memories == [first, second]
+
+    forgotten = mongo_store.forget_memory(client.id, first.id)
+    assert forgotten.forgotten_at
+    kept = mongo_store.get_client(client.id).memories
+    assert [m.id for m in kept] == [first.id, second.id]
+    assert kept[0].forgotten_at == forgotten.forgotten_at and kept[1].forgotten_at is None
+    with pytest.raises(NotFound):
+        mongo_store.forget_memory(client.id, first.id)
+    with pytest.raises(NotFound):
+        mongo_store.forget_memory(client.id, 99999)
+    with pytest.raises(NotFound):
+        mongo_store.add_memory(99999, MemoryDraft(account_code="7502", made_by="sam", how="chat"))
+
+
+def test_a_memory_that_replaces_another_forgets_it(mongo_store):
+    client = mongo_store.create_client(CUBE)
+    old = mongo_store.add_memory(client.id, MemoryDraft(payee="TROOLI", account_code="7502", made_by="sam",
+                                                        how="chat"))
+    before = mongo_store.revision(client.id)
+    new = mongo_store.add_memory(client.id, MemoryDraft(payee="TROOLI", account_code="7500", made_by="sam",
+                                                        how="correction", replaces=old.id))
+    memories = mongo_store.get_client(client.id).memories
+    assert [m.id for m in memories] == [old.id, new.id]
+    assert memories[0].forgotten_at == new.made_at and memories[1].forgotten_at is None
+    assert mongo_store.revision(client.id) == before + 1
