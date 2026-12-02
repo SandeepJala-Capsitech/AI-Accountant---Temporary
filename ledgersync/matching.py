@@ -1080,13 +1080,15 @@ def _remembered(rows: list[Transaction], settings: BusinessSettings, paired: set
     """The rows, each bank or card line that one of the client's memories matches (the most specific, memory.pick)
     coded as it says, checked again, and taken as a person's choice, so the HMRC, shares, VAT and transfer rules after
     it leave it alone. It runs once the transfers both statements show are paired (paired), so a memory about who a
-    payee is never pulls a real transfer out of its pair. A line a person coded stays as it is, as does one in a closed
-    year or one not booked (a copy another statement already has). Nothing is written to the row: once the memory is
-    forgotten, the line is as read again."""
+    payee is never pulls a real transfer out of its pair; and the cash a till client's summaries move from the till to
+    the bank (till_takings) is left alone the same way, or its sales would be counted twice. A line a person coded
+    stays as it is, as does one in a closed year or one not booked (a copy another statement already has). Nothing is
+    written to the row: once the memory is forgotten, the line is as read again."""
     out = list(rows)
     for n, tx in enumerate(rows):
         if (n in paired or tx.document_type != "statement" or tx.account_chosen or not booked_line(tx)
-                or (settings.closed_until and tx.date and tx.date <= settings.closed_until)):
+                or (settings.closed_until and tx.date and tx.date <= settings.closed_until)
+                or any(i.code == "till_takings" for i in tx.issues)):
             continue
         found = memory.pick(settings.memories, tx)
         if found is None:

@@ -2642,3 +2642,14 @@ def test_a_transfer_both_statements_show_isnt_recoded_by_an_hmrc_reference():
     assert ready["a"].account_code == "1210" and ready["b"].recorded_by.ref == "a"
     tb = trial_balance([out, into], TWO_BANKS)
     assert (net(tb, "1200"), net(tb, "1210"), net(tb, "2320")) == (Decimal("-4000.00"), Decimal("4000.00"), 0)
+
+
+def test_a_memory_leaves_the_cash_the_till_summaries_move_to_the_bank():
+    # A till client's cash paid in at the bank is the till's money moving, which the till summaries prove: a memory
+    # that codes lines mentioning cash as sales would count the week's cash sales twice.
+    settings = _remembering(_memory("4000", words=("cash",)), settings=SETTINGS)
+    *_, cash = match([normalise(tx, settings) for tx in _cafe()], settings)
+    assert (cash.account_code, cash.remembered_by) == ("1230", None)
+    assert codes(cash) == [("till_takings", "info")]
+    assert net(trial_balance(_cafe(), settings), "4000") == net(trial_balance(_cafe(), SETTINGS), "4000") == Decimal(
+        "-4100.00")
