@@ -89,6 +89,26 @@ class Issue(BaseModel):
     difference: Optional[Decimal] = None
 
 
+class MemoryDraft(BaseModel):
+    """What a person asks the client to remember: lines from this payee (as written; memory.payee_key normalises it)
+    and/or with these words in their description are coded to this account from now on."""
+    payee: str = ""                                # "" for a keyword rule
+    words: tuple[str, ...] = ()                    # lowercase; each the start of a word in the line's description
+    direction: Optional[Direction] = None          # None: a line either way
+    account_code: str
+    made_by: str
+    how: Literal["correction", "question", "chat", "by_hand", "imported"]
+    from_row: Optional[int] = None                 # the row whose correction it came from
+    replaces: Optional[int] = None                 # the memory this one takes the place of
+
+
+class Memory(MemoryDraft):
+    """A coding rule a client keeps: the draft, with its number and when it was made. payee is normalised."""
+    id: int
+    made_at: str                                   # ISO
+    forgotten_at: Optional[str] = None             # set when a person forgets it: kept, but no longer applied
+
+
 class BusinessSettings(BaseModel):
     business_name: str = ""
     # The client's capitalisation threshold: equipment that costs less, net of the VAT reclaimed, is a cost, not an
@@ -115,6 +135,9 @@ class BusinessSettings(BaseModel):
     # The corporation tax, PAYE and VAT owed when the client's first year began, by account (its opening balances):
     # an HMRC payment of about that much pays it.
     taxes_owed_at_start: dict[str, Decimal] = Field(default_factory=dict)
+    memories: tuple[Memory, ...] = ()              # the client's coding memories that are not forgotten
+    closed_until: Optional[dt.date] = None         # the end of the client's last closed year: a row dated on or
+                                                   # before it is not recoded
 
 
 class Settlement(BaseModel):
@@ -474,6 +497,7 @@ class ClosedYear(BaseModel):
 
 class Client(ClientFields):
     id: int
+    memories: list[Memory] = Field(default_factory=list)   # its coding memories, forgotten ones too
     closed_years: list[ClosedYear] = Field(default_factory=list)   # in order, the first year first
     archived: bool = False
     archived_at: Optional[str] = None

@@ -1,0 +1,95 @@
+"""A coding memory: what it matches, which one wins, and what can't be remembered."""
+import pytest
+
+from ledgersync import memory
+from ledgersync.errors import InvalidInput
+from ledgersync.memory import payee_key
+from ledgersync.models import BusinessSettings, Direction, Memory, MemoryDraft
+
+from tests.helpers import row
+
+
+def mem(id=1, payee="", words=(), account="7502", made_at="2026-01-01T00:00:00", direction=None) -> Memory:
+    return Memory(id=id, payee=payee_key(payee), words=words, direction=direction, account_code=account,
+                  made_by="a@firm.test", made_at=made_at, how="correction")
+
+
+def line(description="x", counterparty=None, direction="out"):
+    return row(description=description, counterparty=counterparty, direction=direction, gross="10.00")
+
+
+def test_a_payee_memory_matches_the_payee_however_it_is_written():
+    m = mem(payee="TROOLI LTD")
+    assert memory.matches(m, line(counterparty="Trooli Ltd"))
+    assert memory.matches(m, line(counterparty="TROOLI LIMITED"))
+    assert memory.matches(m, line(description="TROOLI LTD / ref: TROOLI-9000528"))
+    assert not memory.matches(m, line(counterparty="TROOLIX"))
+
+
+def test_words_narrow_a_payee_memory():
+    m = mem(payee="d smallman", words=("roof",))
+    assert memory.matches(m, line("D SMALLMAN , FLAT 3 ROOF , FP 09/10/24"))
+    assert not memory.matches(m, line("D SMALLMAN , FLAT 3 , FP 12/02/25"))
+
+
+def test_a_keyword_memory_matches_any_payee():
+    m = mem(words=("longcroft",))
+    assert memory.matches(m, line("T2 TILING / ref: Longcroft1301"))
+    assert memory.matches(m, line("Amelia Viner / ref: LongcroftAppliance"))
+    assert memory.matches(m, line("Site Response Services Ltd / ref: Inv460-Longcroft"))
+    assert not memory.matches(m, line("LONGCOURT LTD"))
+
+
+def test_a_word_matches_the_start_of_a_word_in_the_line():
+    m = mem(payee="m meloni", words=("pay",))
+    assert memory.matches(m, line("M MELONI 100000001575508662 PAYJUNE"))
+    assert memory.matches(m, line("M MELONI 300000001554721588 PAY"))
+    assert not memory.matches(m, line("M MELONI 500000001689935525 EXP."))
+
+
+def test_the_most_specific_memory_wins_then_the_newest():
+    tx = line("TRAVIS PERKINS LONGCROFT")
+    assert memory.pick([mem(1, payee="TRAVIS PERKINS", account="7800"),
+                        mem(2, words=("longcroft",), account="2330")], tx).account_code == "2330"
+    older, newer = mem(1, payee="TROOLI", made_at="2026-01-01"), mem(2, payee="TROOLI", made_at="2026-02-01")
+    assert memory.pick([newer, older], line("TROOLI")).id == 2
+    assert memory.pick([older, newer], line("TROOLI")).id == 2
+    assert memory.pick([older], line("SOMEONE ELSE")) is None
+
+
+def test_direction_must_fit():
+    m = mem(payee="TROOLI", direction=Direction.OUT)
+    assert memory.matches(m, line("TROOLI", direction="out"))
+    assert not memory.matches(m, line("TROOLI", direction="in"))
+
+
+def test_the_words_a_person_can_pick():
+    assert memory.line_tokens("T2 TILING / ref: Longcroft1301") == ("t2", "tiling", "ref", "longcroft1301")
+    assert memory.choice_words("T2 TILING / ref: Longcroft1301") == {"tiling", "ref"}
+
+
+SETTINGS = BusinessSettings(business_type="limited_company", bank_accounts=("1200",))
+SOLE_TRADER = BusinessSettings(business_type="sole_trader")
+
+
+def draft(payee="TROOLI", words=(), account="7502") -> MemoryDraft:
+    return MemoryDraft(payee=payee, words=words, account_code=account, made_by="a@firm.test", how="correction")
+
+
+@pytest.mark.parametrize("bad, settings", [
+    (draft(account="9998"), SETTINGS),
+    (draft(account="1200"), SETTINGS),
+    (draft(account="1240"), SETTINGS),
+    (draft(payee=""), SETTINGS),
+    (draft(payee="AMAZON UK"), SETTINGS),
+    (draft(account="0000"), SETTINGS),
+    (draft(account="2250"), SOLE_TRADER),
+])
+def test_what_cant_be_remembered(bad, settings):
+    with pytest.raises(InvalidInput):
+        memory.check(bad, settings)
+
+
+def test_what_can_be_remembered():
+    memory.check(draft(payee="AMAZON UK", words=("kindle",)), SETTINGS)
+    memory.check(draft(payee="", words=("longcroft",), account="2330"), SETTINGS)

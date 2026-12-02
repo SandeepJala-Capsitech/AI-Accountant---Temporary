@@ -62,6 +62,21 @@ def _found(names: dict[str, str], *texts: Optional[str]) -> Optional[str]:
     return None
 
 
+# Retailers and marketplaces that sell everything: a payee that says nothing of what was bought, so a coding memory
+# for one of them needs words to narrow it.
+SELLS_EVERYTHING = {"amazon": "Amazon", "amazon marketplace": "Amazon Marketplace", "amzn": "Amazon",
+                    "ebay": "eBay", "paypal": "PayPal", "tesco": "Tesco", "sainsbury s": "Sainsbury's",
+                    "sainsburys": "Sainsbury's", "asda": "Asda", "morrisons": "Morrisons", "waitrose": "Waitrose",
+                    "aldi": "Aldi", "lidl": "Lidl", "costco": "Costco", "argos": "Argos", "wilko": "Wilko",
+                    "b m": "B&M", "home bargains": "Home Bargains", "poundland": "Poundland", "etsy": "Etsy",
+                    "aliexpress": "AliExpress", "temu": "Temu"}
+
+
+def sells_everything(*texts: Optional[str]) -> Optional[str]:
+    """The shop that sells everything the payee (or description) names, as people name it; None for anyone else."""
+    return _found(SELLS_EVERYTHING, *texts)
+
+
 def processor(*texts: Optional[str]) -> Optional[str]:
     """The payment processor the payee (or description) names, as messages name it; None for anyone else."""
     return _found(PROCESSORS, *texts)
