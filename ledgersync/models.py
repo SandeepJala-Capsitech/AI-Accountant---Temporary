@@ -153,6 +153,9 @@ class BusinessSettings(BaseModel):
     # For each of them, by code, the account numbers its name holds: the runs of 6 digits or more ("NatWest current
     # 40332209" holds 40332209). A name with none has no entry. A bank line naming one is money moving to that account.
     bank_numbers: dict[str, tuple[str, ...]] = Field(default_factory=dict)
+    # And their names, as the client calls them, by code: a payment to a card whose statement shows no repayment is a
+    # transfer only when it names the card.
+    bank_names: dict[str, str] = Field(default_factory=dict)
     owners: tuple[int, ...] = ()               # the slots of its directors, partners or members, in order; () when
                                                # none are listed: the first owner's accounts (slot 0) are used
     owner_names: tuple[str, ...] = ()          # their names, as the client lists them

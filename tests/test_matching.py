@@ -2555,37 +2555,60 @@ def test_a_payment_to_hmrc_shipley_read_as_paye_pays_the_corporation_tax_it_fits
     assert small.account_code == "2210" and not [i for i in small.issues if i.code.startswith("hmrc")]   # fits neither
 
 
+# Green Courier's current account and card, as the client names them.
+ONECARD = BANK_AND_CARD.model_copy(update={"bank_names": {"1200": "NatWest current 40332209",
+                                                         "1240": "NatWest OneCard credit card"}})
+
+
 def test_a_transfer_to_an_account_whose_statement_shows_nothing_coming_in_stays_a_transfer():
     # Green Courier's card sheet lists only its spending, no payments in: it can't say a repayment from the bank
-    # didn't arrive, so the bank's repayment stays a transfer to the card.
+    # didn't arrive, so the bank's repayment, which names the card, stays a transfer to the card.
     spend = _line("1240", "out", "52.10", dt.date(2023, 5, 2), "7300", "s", "SHELL")
     repay = _line("1200", "out", "5000.00", dt.date(2023, 5, 20), "1240", "r", "NATWEST ONECARD")
-    ready = {tx.document_ref: tx for tx in normalise_and_match([spend, repay], BANK_AND_CARD)}
+    ready = {tx.document_ref: tx for tx in normalise_and_match([spend, repay], ONECARD)}
     assert ready["r"].account_code == "1240" and not [i for i in ready["r"].issues if i.code == "transfer_unmatched"]
 
 
 def _onecard():
-    """Green Courier's card sheet, its spending and a refund from a shop, and the current account's repayment of the
-    card."""
+    """Green Courier's card sheet, its spending and a refund from a shop; the current account's repayment of the card,
+    and an American Express merchant fee the model coded to the card."""
     return [_line("1240", "out", "52.10", dt.date(2023, 5, 2), "7300", "s", "SHELL"),
             _line("1240", "in", "164.45", dt.date(2023, 5, 15), "8201", "f", "Dropbox 715Z6DWTT9N8 db.tt/cchelp IRL"),
-            _line("1200", "out", "5000.00", dt.date(2023, 5, 20), "1240", "r", "NATWEST ONECARD 5569510000000000")]
+            _line("1200", "out", "5000.00", dt.date(2023, 5, 20), "1240", "r", "NATWEST ONECARD 5569510000000000"),
+            _line("1200", "out", "7.93", dt.date(2023, 5, 18), "1240", "amex", "AMERICAN EXPRESS P PA43686426")]
 
 
-def test_a_card_whose_statement_shows_only_refunds_keeps_the_banks_payment_as_a_transfer():
+def test_a_card_whose_statement_shows_only_refunds_keeps_the_banks_payment_as_a_transfer_when_it_names_the_card():
     # Green Courier's card sheet lists 20 refunds but no repayment: a refund is a shop's money, not the bank's, so it
-    # can't say the bank's repayments didn't arrive; they had all gone to Suspense.
-    ready = {tx.document_ref: tx for tx in normalise_and_match(_onecard(), BANK_AND_CARD)}
+    # can't say the bank's 12 repayments didn't arrive, and they had all gone to Suspense. A line that doesn't name the
+    # card (11 Amex merchant fees the model coded to it) is still asked about.
+    ready = {tx.document_ref: tx for tx in normalise_and_match(_onecard(), ONECARD)}
     assert ready["r"].account_code == "1240" and not [i for i in ready["r"].issues if i.code == "transfer_unmatched"]
-    assert net(trial_balance(_onecard(), BANK_AND_CARD), "9998") == 0
+    assert ready["amex"].account_code == "9998" and only_issue(ready["amex"], "transfer_unmatched").severity == "warning"
+    assert net(trial_balance(_onecard(), ONECARD), "9998") == Decimal("7.93")
+
+
+def test_a_card_named_only_credit_card_keeps_no_payment_to_it_as_a_transfer():
+    # A name of only the words any card's has can't be named by a line: both are asked about, as before.
+    settings = ONECARD.model_copy(update={"bank_names": {"1200": "Current account", "1240": "Credit card"}})
+    ready = {tx.document_ref: tx for tx in normalise_and_match(_onecard(), settings)}
+    assert (ready["r"].account_code, ready["amex"].account_code) == ("9998", "9998")
+    assert only_issue(ready["r"], "transfer_unmatched").severity == "warning"
+
+
+def test_a_payment_to_a_card_whose_statements_arent_in_stays_a_transfer():
+    # As W10 has it for any account: with no card statement in, nothing says the money didn't arrive.
+    amex = _line("1200", "out", "7.93", dt.date(2023, 5, 18), "1240", "amex", "AMERICAN EXPRESS P PA43686426")
+    [ready] = normalise_and_match([amex], ONECARD)
+    assert ready.account_code == "1240" and not [i for i in ready.issues if i.code == "transfer_unmatched"]
 
 
 @pytest.mark.parametrize("account, description", [("9998", "PAYMENT RECEIVED - THANK YOU"),   # worded as a repayment
                                                   ("1200", "FROM NATWEST CURRENT")])         # coded as one
 def test_a_card_whose_statement_shows_repayments_still_asks_about_one_it_lacks(account, description):
     paid = _line("1240", "in", "3000.00", dt.date(2023, 4, 20), account, "p", description)
-    ready = {tx.document_ref: tx for tx in normalise_and_match([*_onecard(), paid], BANK_AND_CARD)}
-    assert ready["r"].account_code == "9998"
+    ready = {tx.document_ref: tx for tx in normalise_and_match([*_onecard(), paid], ONECARD)}
+    assert ready["r"].account_code == "9998"   # though it names the card
     assert only_issue(ready["r"], "transfer_unmatched").severity == "warning"
 
 

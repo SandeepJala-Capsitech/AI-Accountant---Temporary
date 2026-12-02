@@ -1036,12 +1036,13 @@ def _unmatched_transfers(rows: list[Transaction], settings: BusinessSettings, ch
     which no line of them pairs with: that account's statements don't show the money moving, so it didn't move
     through it (3D Planning's card, paid off by its sister companies, read as paid from Tide 5333, whose statement
     then fell £49,367 short). Held in Suspense and asked about, rather than booked to an account its own statement
-    contradicts. An account whose statements show no money moving the other way at all (a card sheet listing only its
-    spending) can't say that, and the line stays a transfer. Nor can a card's statement that shows no repayment coming
-    in, only refunds: a shop's money back isn't the bank's (Green Courier's card sheet lists 20 refunds and none of
-    the 12 repayments its current account made, which had all gone to Suspense). A repayment is a line in on the card
-    coded to another of the client's accounts, or worded as a card payment. A line whose account a person chose stays
-    as it is."""
+    contradicts. An account whose statements show no money moving the other way at all can't say that, and the line
+    stays a transfer. For a payment to a card, what counts is a repayment coming in on the card's statement (a line in
+    coded to another of the client's accounts, or worded as a card payment), not a shop's refund: Green Courier's card
+    sheet lists 20 refunds and none of the 12 repayments its current account made, which had all gone to Suspense. But
+    a line the model coded to a card whose statement shows no repayment needn't be one, so it stays a transfer only
+    when it names the card (_names_card): Green Courier's "NATWEST ONECARD" lines, not the 11 American Express merchant
+    fees the model coded to its OneCard. A line whose account a person chose stays as it is."""
     own = set(settings.bank_accounts)
 
     def bank(tx: Transaction) -> str:
@@ -1049,15 +1050,19 @@ def _unmatched_transfers(rows: list[Transaction], settings: BusinessSettings, ch
 
     lines = [tx for tx in rows if tx.document_type == "statement" and booked_line(tx)]
     shown = {(bank(tx), tx.direction) for tx in lines}
+    statements = {bank(tx) for tx in lines}
     repaid = {bank(tx) for tx in lines if bank(tx) in CARDS and tx.direction == Direction.IN
               and ((tx.account_code in own and tx.account_code != bank(tx))
                    or card_payment(tx.description, tx.counterparty))}
     for n, tx in enumerate(rows):
-        other_way = Direction.OUT if tx.direction == Direction.IN else Direction.IN
-        to_card = tx.account_code in CARDS and tx.direction == Direction.OUT
         if (n in paired or tx.document_type != "statement" or tx.link or not booked_line(tx) or tx.account_chosen
-                or tx.account_code not in own or tx.account_code == bank(tx)
-                or (tx.account_code not in repaid if to_card else (tx.account_code, other_way) not in shown)):
+                or tx.account_code not in own or tx.account_code == bank(tx)):
+            continue
+        if tx.account_code in CARDS and tx.direction == Direction.OUT and tx.account_code in statements:
+            unsaid = tx.account_code not in repaid and _names_card(tx, settings.bank_names.get(tx.account_code))
+        else:
+            unsaid = (tx.account_code, Direction.OUT if tx.direction == Direction.IN else Direction.IN) not in shown
+        if unsaid:   # the other account's statements can't say the money didn't move
             continue
         other = BY_CODE[tx.account_code].name
         said = (f"Read as paid in from {other}, but no {other} statement shows it going out: who paid it? Held in "
@@ -1066,6 +1071,17 @@ def _unmatched_transfers(rows: list[Transaction], settings: BusinessSettings, ch
                 "Suspense until that is known.")
         rows[n] = normalise(tx.model_copy(update={"account_code": SUSPENSE}), settings)
         changes[n]["issues"] = rows[n].issues + [issue("transfer_unmatched", said, "warning")]
+
+
+_ANY_CARD = {"credit", "card", "account", "business", "company", "the"}   # words any card's name may hold
+
+
+def _names_card(tx: Transaction, name: Optional[str]) -> bool:
+    """Whether the line names the card: its words hold every word of the card's name (the client's) but those any
+    card's name may hold and numbers. "NATWEST ONECARD 5569510000000000" names "NatWest OneCard credit card"; nothing
+    names a card called "Credit card"."""
+    wanted = {w for w in memory.line_tokens(name) if w not in _ANY_CARD and not w.isdigit()}
+    return bool(wanted) and wanted <= set(memory.line_tokens(tx.description) + memory.line_tokens(tx.counterparty))
 
 
 def _one_sided_transfers(rows: list[Transaction], settings: BusinessSettings, changes: list[dict],

@@ -431,6 +431,13 @@ def test_a_clients_settings_hold_the_account_numbers_its_accounts_names_hold():
     assert ledger.settings_for(client).bank_numbers == {"1200": ("40332209",), "1210": ("16600193",)}
 
 
+def test_a_clients_settings_hold_its_accounts_names():
+    # A payment to a card whose statement shows no repayment is a transfer only when it names the card (matching).
+    client = Client(**CUBE.model_dump(exclude={"bank_accounts"}), id=1, created_at="", updated_at="",
+                    bank_accounts=[MAIN, AMEX.model_copy(update={"code": "1240"})])
+    assert ledger.settings_for(client).bank_names == {"1200": "Barclays current", "1240": "Amex card"}
+
+
 def test_new_accounts_get_the_next_free_code_of_their_kind():
     got = assign_codes([BankAccount(name="Main", kind="current", code="1200"), BankAccount(name="Second", kind="current"),
                         BankAccount(name="Amex", kind="credit_card")], kept=[])
