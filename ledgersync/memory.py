@@ -60,6 +60,9 @@ def check(draft: MemoryDraft, settings: BusinessSettings) -> None:
     or card account; an owner's account the business type can't use; and a payee that sells everything, unless the
     rule has words to narrow it."""
     code = draft.account_code
+    for word in draft.words:
+        if not re.fullmatch(r"[a-z0-9]+", word):
+            raise InvalidInput(f"'{word}' can't be a word to match: each is one run of lowercase letters or digits.")
     if not payee_key(draft.payee) and not draft.words:
         raise InvalidInput("A memory needs a payee or some words to match, or it would code every line.")
     if code not in accounts.BY_CODE:

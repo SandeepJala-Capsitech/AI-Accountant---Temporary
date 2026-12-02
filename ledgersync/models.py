@@ -196,6 +196,7 @@ class Transaction(BaseModel):
                                                    # its total: the reader worked the figure out (a cut-off receipt)
     document_ref: Optional[str] = None
     include: bool = False
+    remembered_by: Optional[int] = None   # the memory that coded the row: worked out by matching, never saved
     # Inputs set only by the accountant chat's decisions (never by a person's edit, so not in rows.EDITABLE or
     # RowPatch): a decision can leave a row out of the books, or replace it with another row.
     excluded: bool = False

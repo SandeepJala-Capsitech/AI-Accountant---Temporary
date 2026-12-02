@@ -93,3 +93,17 @@ def test_what_cant_be_remembered(bad, settings):
 def test_what_can_be_remembered():
     memory.check(draft(payee="AMAZON UK", words=("kindle",)), SETTINGS)
     memory.check(draft(payee="", words=("longcroft",), account="2330"), SETTINGS)
+
+
+def test_a_line_says_which_memory_coded_it_and_that_is_never_saved():
+    from ledgersync import rows
+    assert row(gross="10.00").remembered_by is None
+    assert "remembered_by" not in rows.INPUTS
+
+
+@pytest.mark.parametrize("words", [("",), ("  ",), ("Kindle",), ("kin dle",), ("kindle!",)])
+def test_a_memorys_words_must_be_plain_lowercase_words(words):
+    with pytest.raises(InvalidInput):
+        memory.check(draft(payee="", words=words), SETTINGS)
+    with pytest.raises(InvalidInput):
+        memory.check(draft(payee="AMAZON UK", words=words), SETTINGS)
