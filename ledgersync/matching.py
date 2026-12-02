@@ -17,7 +17,7 @@ from .checks import (MATCHING_ISSUES, PAYROLL_OWED, STATEMENT_ISSUES, REFRESHMEN
                      long_date, normalise, reclaims_vat, registered_on, vat_implied)
 from . import memory
 from .models import BusinessSettings, Direction, Issue, Memory, OpenItem, Settlement, Transaction
-from .payees import processor
+from .payees import card_payment, processor
 from .money import PENNY, ZERO, VatTreatment
 
 SALES = "4000"   # where a payout with no payout report is booked, as received
@@ -1037,19 +1037,27 @@ def _unmatched_transfers(rows: list[Transaction], settings: BusinessSettings, ch
     through it (3D Planning's card, paid off by its sister companies, read as paid from Tide 5333, whose statement
     then fell £49,367 short). Held in Suspense and asked about, rather than booked to an account its own statement
     contradicts. An account whose statements show no money moving the other way at all (a card sheet listing only its
-    spending, as Green Courier's) can't say that, and the line stays a transfer. A line whose account a person chose
-    stays as it is."""
+    spending) can't say that, and the line stays a transfer. Nor can a card's statement that shows no repayment coming
+    in, only refunds: a shop's money back isn't the bank's (Green Courier's card sheet lists 20 refunds and none of
+    the 12 repayments its current account made, which had all gone to Suspense). A repayment is a line in on the card
+    coded to another of the client's accounts, or worded as a card payment. A line whose account a person chose stays
+    as it is."""
     own = set(settings.bank_accounts)
 
     def bank(tx: Transaction) -> str:
         return tx.bank_account or settings.bank_account
 
-    shown = {(bank(tx), tx.direction) for tx in rows if tx.document_type == "statement" and booked_line(tx)}
+    lines = [tx for tx in rows if tx.document_type == "statement" and booked_line(tx)]
+    shown = {(bank(tx), tx.direction) for tx in lines}
+    repaid = {bank(tx) for tx in lines if bank(tx) in CARDS and tx.direction == Direction.IN
+              and ((tx.account_code in own and tx.account_code != bank(tx))
+                   or card_payment(tx.description, tx.counterparty))}
     for n, tx in enumerate(rows):
         other_way = Direction.OUT if tx.direction == Direction.IN else Direction.IN
+        to_card = tx.account_code in CARDS and tx.direction == Direction.OUT
         if (n in paired or tx.document_type != "statement" or tx.link or not booked_line(tx) or tx.account_chosen
                 or tx.account_code not in own or tx.account_code == bank(tx)
-                or (tx.account_code, other_way) not in shown):
+                or (tx.account_code not in repaid if to_card else (tx.account_code, other_way) not in shown)):
             continue
         other = BY_CODE[tx.account_code].name
         said = (f"Read as paid in from {other}, but no {other} statement shows it going out: who paid it? Held in "

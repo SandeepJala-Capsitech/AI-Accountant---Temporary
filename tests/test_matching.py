@@ -2564,6 +2564,31 @@ def test_a_transfer_to_an_account_whose_statement_shows_nothing_coming_in_stays_
     assert ready["r"].account_code == "1240" and not [i for i in ready["r"].issues if i.code == "transfer_unmatched"]
 
 
+def _onecard():
+    """Green Courier's card sheet, its spending and a refund from a shop, and the current account's repayment of the
+    card."""
+    return [_line("1240", "out", "52.10", dt.date(2023, 5, 2), "7300", "s", "SHELL"),
+            _line("1240", "in", "164.45", dt.date(2023, 5, 15), "8201", "f", "Dropbox 715Z6DWTT9N8 db.tt/cchelp IRL"),
+            _line("1200", "out", "5000.00", dt.date(2023, 5, 20), "1240", "r", "NATWEST ONECARD 5569510000000000")]
+
+
+def test_a_card_whose_statement_shows_only_refunds_keeps_the_banks_payment_as_a_transfer():
+    # Green Courier's card sheet lists 20 refunds but no repayment: a refund is a shop's money, not the bank's, so it
+    # can't say the bank's repayments didn't arrive; they had all gone to Suspense.
+    ready = {tx.document_ref: tx for tx in normalise_and_match(_onecard(), BANK_AND_CARD)}
+    assert ready["r"].account_code == "1240" and not [i for i in ready["r"].issues if i.code == "transfer_unmatched"]
+    assert net(trial_balance(_onecard(), BANK_AND_CARD), "9998") == 0
+
+
+@pytest.mark.parametrize("account, description", [("9998", "PAYMENT RECEIVED - THANK YOU"),   # worded as a repayment
+                                                  ("1200", "FROM NATWEST CURRENT")])         # coded as one
+def test_a_card_whose_statement_shows_repayments_still_asks_about_one_it_lacks(account, description):
+    paid = _line("1240", "in", "3000.00", dt.date(2023, 4, 20), account, "p", description)
+    ready = {tx.document_ref: tx for tx in normalise_and_match([*_onecard(), paid], BANK_AND_CARD)}
+    assert ready["r"].account_code == "9998"
+    assert only_issue(ready["r"], "transfer_unmatched").severity == "warning"
+
+
 # ─── The client's coding memories ──────────────────────────────────────────────
 # A rule a person made by saying "Always": the client's bank and card lines that match it are coded as it says on every
 # recalculation, after the transfers both statements show and before the other rules. Nothing is written to the rows.
