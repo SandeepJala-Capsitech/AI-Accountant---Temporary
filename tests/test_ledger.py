@@ -420,6 +420,17 @@ def test_a_clients_settings_name_its_owners():
     assert (settings.owners, settings.owner_names) == ((0, 1), ("Hannah Finch", "Omar Kestrel"))
 
 
+def test_a_clients_settings_hold_the_account_numbers_its_accounts_names_hold():
+    # Green Courier's: a bank line naming one of them is money moving to that account (matching._named_accounts).
+    accounts = [BankAccount(code="1200", name="NatWest current 40332209", kind="current"),
+                BankAccount(code="1202", name="RBS invoice finance (Facflow)", kind="current"),
+                BankAccount(code="1210", name="NatWest reserve 16600193", kind="savings"),
+                BankAccount(code="1201", name="Tide current account ****5333", kind="current")]
+    client = Client(**CUBE.model_dump(exclude={"bank_accounts"}), bank_accounts=accounts, id=1, created_at="",
+                    updated_at="")
+    assert ledger.settings_for(client).bank_numbers == {"1200": ("40332209",), "1210": ("16600193",)}
+
+
 def test_new_accounts_get_the_next_free_code_of_their_kind():
     got = assign_codes([BankAccount(name="Main", kind="current", code="1200"), BankAccount(name="Second", kind="current"),
                         BankAccount(name="Amex", kind="credit_card")], kept=[])

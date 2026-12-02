@@ -276,8 +276,10 @@ def match_documents(rows: list[Transaction], settings: BusinessSettings,
     rows = _in_pounds(rows, settings)
     rows = _payroll_summaries(rows, settings, upload_ids)
     changes: list[dict] = [{} for _ in rows]
-    # Who codes a bank line, first wins: a person; a transfer both of the client's statements show; the client's
-    # memories; the other rules. Both sides of a transfer are the transfer's, never a payment of a document.
+    # Who codes a bank line, first wins: a person; a transfer both of the client's statements show, or one of its
+    # account numbers the line names; the client's memories; the other rules. Both sides of a transfer are the
+    # transfer's, never a payment of a document.
+    rows = _named_accounts(rows, settings)
     transfers = _pair_transfers(rows, settings, changes, apart)
     rows = _remembered(rows, settings, transfers)
     rows = _hmrc_references(rows, settings, transfers)
@@ -915,6 +917,37 @@ def booked_line(tx: Transaction) -> bool:
     return tx.include or not (tx.in_opening or tx.copy_of is not None)
 
 
+def _named_accounts(rows: list[Transaction], settings: BusinessSettings) -> list[Transaction]:
+    """The rows, each bank or card line that names the number of one of the client's accounts (bank_numbers) coded to
+    that account and checked again. The number is the money's own record of where it went, as a transfer both
+    statements show is: it comes before the memories and the other rules, and the transfers are paired after it, so
+    the line pairs with the other account's side. Added for Green Courier, whose invoice-finance account paid its
+    advances to the current account in lines worded "->504110/40332209/GBP/C 28202875", 40332209 being the current
+    account's number: the model coded 181 of them to the reserve account or the other current account, nothing paired
+    them with the current account's side (read as Loans), and £1,359,088.92 went to Suspense. Whole numbers only (a
+    card number 5569510000000000 doesn't name an account numbered 556951). A line that names its own account, or two
+    of the client's, is left as it is, as is one a person coded or linked, or one not booked."""
+    out = list(rows)
+    for n, tx in enumerate(rows):
+        if tx.document_type != "statement" or tx.link or tx.account_chosen or not booked_line(tx):
+            continue
+        words = set(memory.line_tokens(tx.description) + memory.line_tokens(tx.counterparty))
+        named = {code: found for code, held in settings.bank_numbers.items() if (found := words.intersection(held))}
+        if len(named) != 1:
+            continue
+        [(code, found)] = named.items()
+        if code in (tx.bank_account or settings.bank_account, tx.account_code):
+            continue
+        was = BY_CODE.get(tx.account_code)
+        # The line says where the money went: what the reader said of an account it couldn't find no longer holds.
+        kept = [i for i in tx.issues if i.code not in ("account_not_recognised", "account_unclear")]
+        checked = normalise(tx.model_copy(update={"account_code": code, "issues": kept}), settings)
+        out[n] = checked.model_copy(update={"issues": checked.issues + [issue(
+            "named_account", f"Recoded from {was.name if was else 'its account'} to {BY_CODE[code].name}: the line "
+                             f"names its account number {min(found)}.", "info")]})
+    return out
+
+
 def _pair_transfers(rows: list[Transaction], settings: BusinessSettings, changes: list[dict],
                     apart: list[set[int]]) -> set[int]:
     """The transfers between the client's own accounts with both statements in: a line out of one of its accounts
@@ -1081,14 +1114,15 @@ def _remembered(rows: list[Transaction], settings: BusinessSettings, paired: set
     coded as it says, checked again, and taken as a person's choice, so the HMRC, shares, VAT and transfer rules after
     it leave it alone. It runs once the transfers both statements show are paired (paired), so a memory about who a
     payee is never pulls a real transfer out of its pair; and the cash a till client's summaries move from the till to
-    the bank (till_takings) is left alone the same way, or its sales would be counted twice. A line a person coded
+    the bank (till_takings) is left alone the same way, or its sales would be counted twice, as is a line that names
+    one of the client's account numbers (named_account), its own record of where the money went. A line a person coded
     stays as it is, as does one in a closed year or one not booked (a copy another statement already has). Nothing is
     written to the row: once the memory is forgotten, the line is as read again."""
     out = list(rows)
     for n, tx in enumerate(rows):
         if (n in paired or tx.document_type != "statement" or tx.account_chosen or not booked_line(tx)
                 or (settings.closed_until and tx.date and tx.date <= settings.closed_until)
-                or any(i.code == "till_takings" for i in tx.issues)):
+                or any(i.code in ("till_takings", "named_account") for i in tx.issues)):
             continue
         found = memory.pick(settings.memories, tx)
         if found is None:

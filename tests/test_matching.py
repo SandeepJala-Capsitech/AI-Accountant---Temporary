@@ -1306,6 +1306,66 @@ def test_a_card_payment_paired_with_its_receipt_is_booked_against_the_card():
     assert net(tb, "1240") == Decimal("-24.00") and net(tb, "1200") == Decimal("0")
 
 
+# ─── A line that names one of the client's own account numbers ─────────────────
+
+# Green Courier's banks, as the client names them: 1200 "NatWest current 40332209", 1201 "NatWest current 47456272",
+# 1202 "RBS invoice finance (Facflow)", 1210 "NatWest reserve 16600193", 1240 "NatWest OneCard credit card".
+GREEN_COURIER = HELPER_SETTINGS.model_copy(update={
+    "bank_accounts": ("1200", "1201", "1202", "1210", "1240"),
+    "bank_numbers": {"1200": ("40332209",), "1201": ("47456272",), "1210": ("16600193",)}})
+ADVANCE = "->504110/40332209/GBP/C 28202875"   # the invoice-finance account's advance to the current account
+
+
+def test_a_line_naming_one_of_the_clients_account_numbers_is_a_transfer_to_it():
+    # Green Courier: the model coded 181 of these advances to the reserve account or the other current account, and the
+    # current account's side to Loans; nothing paired them, and £1,359,088.92 went to Suspense.
+    advance = _line("1202", "out", "16000.00", dt.date(2023, 4, 3), "1210", "adv", ADVANCE)
+    arrived = _line("1200", "in", "16000.00", dt.date(2023, 4, 3), "2300", "rbs",
+                    "RBS INVOICE FINANC RBS INVOICE FINANC FP 03/04/23 1244 151244237355410")
+    ready = {tx.document_ref: tx for tx in normalise_and_match([advance, arrived], GREEN_COURIER)}
+    assert (ready["adv"].account_code, ready["rbs"].account_code) == ("1200", "1202")
+    assert ready["rbs"].recorded_by.ref == "adv"
+    found = only_issue(ready["adv"], "named_account")
+    assert (found.severity, found.message) == ("info", "Recoded from Bank Deposit Account to Bank Current Account: the "
+                                                       "line names its account number 40332209.")
+    assert not [i for tx in ready.values() for i in tx.issues if i.code == "transfer_unmatched"]
+    tb = trial_balance([advance, arrived], GREEN_COURIER)
+    assert (net(tb, "2300"), net(tb, "1210"), net(tb, "9998")) == (0, 0, 0)
+    assert (net(tb, "1200"), net(tb, "1202")) == (Decimal("16000.00"), Decimal("-16000.00"))
+
+
+def test_a_line_the_reader_put_in_suspense_that_names_an_account_is_a_transfer_to_it():
+    # Two of Green Courier's advances were read as unclear: the line names where the money went, so it is clear.
+    unclear = _line("1202", "out", "946.22", dt.date(2023, 9, 8), "9998", "adv", "->504110/40332209/GBP/C 34479521")
+    unclear = unclear.model_copy(update={"issues": [issue("account_unclear", "Account unclear: put in Suspense. "
+                                                                             "Choose one.")]})
+    [ready] = normalise_and_match([unclear], GREEN_COURIER)
+    assert ready.account_code == "1200" and not [i for i in ready.issues if i.code == "account_unclear"]
+    assert only_issue(ready, "named_account").message.startswith("Recoded from Suspense to Bank Current Account")
+
+
+def test_a_line_naming_its_own_account_or_two_accounts_is_left_alone():
+    own = _line("1200", "out", "28.35", dt.date(2023, 4, 28), "7901", "own", "31MAR A/C 40332209")
+    both = _line("1202", "out", "500.00", dt.date(2023, 4, 3), "1210", "both", "40332209 TO 47456272")
+    ready = {tx.document_ref: tx for tx in normalise_and_match([own, both], GREEN_COURIER)}
+    assert (ready["own"].account_code, ready["both"].account_code) == ("7901", "1210")
+    assert not [i for tx in ready.values() for i in tx.issues if i.code == "named_account"]
+
+
+def test_a_line_a_person_coded_is_left_alone_though_it_names_an_account():
+    chosen = _line("1202", "out", "16000.00", dt.date(2023, 4, 3), "7501", "adv", ADVANCE)
+    [ready] = normalise_and_match([chosen.model_copy(update={"account_chosen": True})], GREEN_COURIER)
+    assert ready.account_code == "7501" and not [i for i in ready.issues if i.code == "named_account"]
+
+
+def test_a_card_number_doesnt_name_an_account():
+    # Whole numbers only: the card's number 5569510000000000 doesn't name an account whose number is 556951.
+    settings = GREEN_COURIER.model_copy(update={"bank_numbers": {"1200": ("40332209",), "1201": ("556951",)}})
+    pay = _line("1200", "out", "5000.00", dt.date(2023, 5, 20), "1240", "card", "NATWEST ONECARD 5569510000000000")
+    [ready] = normalise_and_match([pay], settings)
+    assert ready.account_code == "1240" and not [i for i in ready.issues if i.code == "named_account"]
+
+
 # ─── Rows a decision left out of the books ─────────────────────────────────────
 
 @pytest.mark.parametrize("left_out", [{"excluded": True}, {"superseded_by": "d1"}])
@@ -2565,6 +2625,15 @@ def test_a_memory_doesnt_pull_a_real_transfer_out_of_its_pair():
     sister = _line("1240", "in", "500.00", dt.date(2023, 5, 10), "1200", "sister", "Payment received - thank you")
     ready = {tx.document_ref: tx for tx in normalise_and_match([out, into, sister], settings)}
     assert ready["sister"].account_code == "2330" and ready["sister"].recorded_by is None
+
+
+def test_a_memory_doesnt_recode_a_line_that_names_one_of_the_clients_accounts():
+    # The account number a line names is the money's own record of where it went: it comes before the memories, as a
+    # transfer both statements show does, even when the other statement's side isn't found.
+    settings = _remembering(_memory("2300", words=("504110",)), settings=GREEN_COURIER)
+    [ready] = normalise_and_match([_line("1202", "out", "16000.00", dt.date(2023, 4, 3), "1210", "adv", ADVANCE)],
+                                  settings)
+    assert (ready.account_code, ready.remembered_by) == ("1200", None)
 
 
 def test_the_most_specific_memory_codes_the_line():

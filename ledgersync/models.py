@@ -150,6 +150,9 @@ class BusinessSettings(BaseModel):
                                                # already in the opening balances
     bank_account: str = BANK                   # the default bank: a receipt's, and a bank line's without its own
     bank_accounts: tuple[str, ...] = (BANK,)   # the client's bank accounts and cards, by code
+    # For each of them, by code, the account numbers its name holds: the runs of 6 digits or more ("NatWest current
+    # 40332209" holds 40332209). A name with none has no entry. A bank line naming one is money moving to that account.
+    bank_numbers: dict[str, tuple[str, ...]] = Field(default_factory=dict)
     owners: tuple[int, ...] = ()               # the slots of its directors, partners or members, in order; () when
                                                # none are listed: the first owner's accounts (slot 0) are used
     owner_names: tuple[str, ...] = ()          # their names, as the client lists them

@@ -28,14 +28,16 @@ def bank_codes(client: Client) -> tuple[str, ...]:
 
 
 def settings_for(client: Client) -> BusinessSettings:
-    """How a client's rows are booked: its name (whose books), its VAT registration and kind of business, and its
-    bank accounts and cards, the memories it has not forgotten and the end of its last closed year. Its first
-    current account is the default bank (its first account if it has none)."""
+    """How a client's rows are booked: its name (whose books), its VAT registration and kind of business, its bank
+    accounts and cards and the account numbers their names hold, the memories it has not forgotten and the end of its
+    last closed year. Its first current account is the default bank (its first account if it has none)."""
     codes = bank_codes(client)
     default = next((a.code for a in client.bank_accounts if a.kind == "current"), codes[0])
+    numbers = {a.code: tuple(re.findall(r"\d{6,}", a.name)) for a in client.bank_accounts}
     return BusinessSettings(business_name=client.name, vat_registered=client.vat_registered,
                             vat_from=client.vat_from if client.vat_registered else None,
                             business_type=client.business_type, bank_accounts=codes, bank_account=default,
+                            bank_numbers={code: held for code, held in numbers.items() if held},
                             owners=owner_slots_of(client), owner_names=tuple(name for _, name in owners_of(client)),
                             books_start=year_bounds(client.first_year_end, 0)[0],
                             capitalise_from=client.capitalise_from, nature_of_business=client.nature_of_business,
