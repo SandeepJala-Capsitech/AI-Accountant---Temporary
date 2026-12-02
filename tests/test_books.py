@@ -8,7 +8,7 @@ from helpers import (acme_two_years, acme_with_a_non_gbp_row, acme_with_statemen
 
 from ledgersync import books, ledger
 from ledgersync.errors import InvalidInput, InvalidTransactions, NotFound, YearClosed
-from ledgersync.models import BankAccount, ClientPatch, ManualUpload, OpeningBalances, OpeningLine, OpenItem, RowPatch
+from ledgersync.models import (BankAccount, ClientPatch, Issue, ManualUpload, MemoryDraft, OpeningBalances, OpeningLine, OpenItem, RowPatch)
 
 pytestmark = pytest.mark.mongo
 
@@ -986,3 +986,65 @@ def test_a_payment_to_hmrc_shipley_pays_the_corporation_tax_the_year_opened_owin
     assert paid.account_code == "2320"
     tb = books.trial_balance(store, acme, YEAR_1)
     assert (net(tb, "2320"), net(tb, "2202")) == (D("-40.06"), D("-3871.81"))
+
+
+# ─── The client's coding memories in the books ─────────────────────────────────
+
+def troolis(*dates: date, account_code="7501", **overrides):
+    """A £35.00 TROOLI statement line out of the bank on each date, read as account_code."""
+    return [row(date=d, gross=D("35.00"), account_code=account_code, document_type="statement", counterparty="TROOLI LTD",
+                description="TROOLI LTD / ref: TROOLI-9000528", document_ref=f"t{k}", **overrides)
+            for k, d in enumerate(dates)]
+
+
+def troolis_memory(store, client_id):
+    return store.add_memory(client_id, MemoryDraft(payee="TROOLI LTD", account_code="7502", made_by="a@firm.test",
+                                                   how="chat"))
+
+
+def test_a_memory_recodes_the_years_lines_and_forgetting_it_puts_them_back(store, acme):
+    add_rows(store, acme, *troolis(date(2025, 6, 1), date(2025, 7, 1), date(2025, 8, 1)), bank_account="1200")
+    tb = books.trial_balance(store, acme, YEAR_1)
+    assert (net(tb, "7501"), net(tb, "7502")) == (D("105.00"), 0)
+    memory = troolis_memory(store, acme)
+    tb = books.trial_balance(store, acme, YEAR_1)
+    assert (net(tb, "7501"), net(tb, "7502")) == (0, D("105.00"))
+    store.forget_memory(acme, memory.id)
+    tb = books.trial_balance(store, acme, YEAR_1)
+    assert (net(tb, "7501"), net(tb, "7502")) == (D("105.00"), 0)
+
+
+def test_a_closed_year_keeps_its_figures_when_a_memory_is_made(store, acme):
+    add_rows(store, acme, *troolis(date(2025, 6, 1)), *troolis(date(2026, 5, 1)), bank_account="1200")
+    books.close(store, acme, YEAR_1)
+    before_tb = books.trial_balance(store, acme, YEAR_1)
+    before_rows = [(r.id, r.account_code) for r in books.ledger(store, acme, YEAR_1).transactions]
+    troolis_memory(store, acme)
+    after = books.ledger(store, acme, YEAR_1)
+    assert books.trial_balance(store, acme, YEAR_1) == before_tb
+    assert [(r.id, r.account_code) for r in after.transactions] == before_rows
+    assert (net(before_tb, "7501"), net(before_tb, "7502")) == (D("35.00"), 0)
+    assert not after.year.changed_since_closed
+    assert all(r.remembered_by is None for r in after.transactions)
+    open_year = books.trial_balance(store, acme, YEAR_2)
+    assert (net(open_year, "7501"), net(open_year, "7502")) == (0, D("35.00"))
+    books.reopen(store, acme, YEAR_1)
+    reopened = books.trial_balance(store, acme, YEAR_1)
+    assert (net(reopened, "7501"), net(reopened, "7502")) == (0, D("35.00"))
+
+
+def test_forgetting_a_memory_asks_again_what_the_line_asks(store, acme):
+    unclear = troolis(date(2025, 6, 1), account_code="9998")
+    unclear[0] = unclear[0].model_copy(update={"issues": [Issue(code="account_unclear", severity="warning",
+                                                                message="Account unclear: put in Suspense. Choose one.")]})
+    add_rows(store, acme, *unclear, bank_account="1200")
+
+    def asks():
+        [line] = books.ledger(store, acme, YEAR_1).transactions
+        return line.account_code, "account_unclear" in [i.code for i in line.issues]
+    assert asks() == ("9998", True)
+    memory = store.add_memory(acme, MemoryDraft(payee="TROOLI LTD", account_code="7504", made_by="a@firm.test",
+                                                how="chat"))
+    assert asks() == ("7504", False)
+    store.forget_memory(acme, memory.id)
+    assert asks() == ("9998", True)
