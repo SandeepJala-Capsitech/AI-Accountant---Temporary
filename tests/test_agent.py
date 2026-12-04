@@ -19,7 +19,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 
 import run_scripted_resolutions as scripted
 from helpers import add_rows, row
-from ledgersync import ledger_book
+from ledgersync import ledger_book, remembering
 from ledgersync.agent import AgentDeps, ChatContext, ChatEvent, build_agent, stream_turn
 from ledgersync.agent.llm import chat_model
 from ledgersync.agent.locks import ClientLocks
@@ -31,7 +31,7 @@ from ledgersync.checks import issue
 from ledgersync.config import Settings
 from ledgersync.errors import ModelUnavailable
 from ledgersync.model_client import ModelClient
-from ledgersync.models import ChangeDraft, ClientFields
+from ledgersync.models import ChangeDraft, ClientFields, MemoryDraft
 from ledgersync.records import AgentRecords
 
 ROOT = Path(__file__).parent.parent
@@ -1206,7 +1206,7 @@ def test_the_agent_remembers_a_coding_the_person_says_to_always_use(mongo_store,
     assert result["status"] == "remembered" and "1 other line" in result["note"]
     [change] = [c for c in deps.records.changes(acme) if c.kind == "memory_made"]
     assert (change.actor, change.in_chat, change.year_start, change.row_ids) == ("user", True, None, [first])
-    assert change.summary == "Remembered: TROOLI → Telephone and Internet"
+    assert change.summary == "Remembered in the chat: TROOLI → Telephone and Internet. The person said always"
 
 
 @pytest.mark.mongo
@@ -1270,3 +1270,13 @@ def test_the_background_reviewer_cannot_remember_a_coding():
     assert "remember_coding" in PROFILES["lead"].tools
     assert "remember_coding" not in PROFILES["reviewer"].tools
     assert "remember_coding" not in PROFILES["reviewer"].prompt
+
+
+@pytest.mark.mongo
+def test_remember_coding_replaces_only_the_memory_that_codes_the_line(mongo_store, deps, acme):
+    first, second = _two_trooli_lines(mongo_store, acme)
+    unrelated = remembering.make(mongo_store, acme, MemoryDraft(payee="Other Co", account_code="7400", how="by_hand"))
+    result = remembering.remember_in_chat(mongo_store, deps.records, acme, first, "7502", replaces=unrelated.id)
+    assert result["status"] == "refused" and "codes this line" in result["why"]
+    assert [m.id for m in mongo_store.get_client(acme).memories] == [unrelated.id]
+    assert mongo_store.get_client(acme).memories[0].forgotten_at is None

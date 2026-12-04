@@ -568,7 +568,8 @@ def make_tools(deps: AgentDeps, actor: str) -> list[BaseTool]:
             return {"status": "refused", "why": "remember_coding makes a rule a person asked for in a chat."}
         _step(runtime, f"Remembering row {row_id}'s coding…")
         with deps.locks.hold(ctx.client_id):
-            result = remembering.remember_in_chat(store, records, ctx.client_id, row_id, account_code, words, replaces)
+            result = remembering.remember_in_chat(store, records, ctx.client_id, row_id, account_code, words, replaces,
+                                                    reason)
         if result["status"] == "refused":
             _step(runtime, "Didn't remember a coding", "failed", result["why"])
         else:

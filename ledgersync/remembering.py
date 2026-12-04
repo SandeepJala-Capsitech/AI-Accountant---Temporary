@@ -158,12 +158,18 @@ def forget(store: MongoStore, client_id: int, memory_id: int) -> Memory:
     return store.forget_memory(client_id, memory_id)
 
 
+def _logged(made: Memory, reason: str) -> str:
+    """The change log's line for a memory made in the chat, with what the person said."""
+    line = summary("Remembered in the chat", made)
+    return f"{line}. {reason.strip()}" if reason.strip() else line
+
+
 def _lines(n: int) -> str:
     return f"{n} other line{'' if n == 1 else 's'}"
 
 
 def remember_in_chat(store: MongoStore, records, client_id: int, row_id: int, account_code: str,
-                     words: Iterable[str] = (), replaces: Optional[int] = None) -> dict:
+                     words: Iterable[str] = (), replaces: Optional[int] = None, reason: str = "") -> dict:
     """What the chat does when the person says a coding should always hold: offers the rule, makes it, and records
     the change as the person's, in the chat (the turn settles the books itself afterwards). Gives the result as the
     model is told it: status "remembered" (with a note saying what it will recode), "ask" (the row is coded by a memory
@@ -175,6 +181,9 @@ def remember_in_chat(store: MongoStore, records, client_id: int, row_id: int, ac
         if found.refused and not words:
             return {"status": "refused", "why": found.refused}
         current = found.current
+        if replaces is not None and (current is None or current.id != replaces):
+            return {"status": "refused", "why": "Only the memory that codes this line can be replaced, and none "
+                                                "with that number does."}
         if current and current.account_code == account_code and replaces is None:
             return {"status": "refused", "why": f"{memory.describe(current)} already codes this line to "
                                                 f"{found.account_name}."}
@@ -189,7 +198,7 @@ def remember_in_chat(store: MongoStore, records, client_id: int, row_id: int, ac
     except InvalidInput as e:
         return {"status": "refused", "why": str(e)}
     records.add_change(ChangeDraft(client_id=client_id, year_start=None, actor="user", kind="memory_made",
-                                   row_ids=[row_id], in_chat=True, summary=summary("Remembered", made)))
+                                   row_ids=[row_id], in_chat=True, summary=_logged(made, reason)))
     return {"status": "remembered", "memory_id": made.id, "summary": summary("Remembered", made),
             "note": f"Remembered. It will recode {_lines(found.lines)} of this client's open years "
                     f"to {found.account_name}." + (f" It takes the place of memory {replaces}." if replaces else "")}
