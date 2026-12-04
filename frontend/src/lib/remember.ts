@@ -52,14 +52,39 @@ export const updateDraft = (current: MemoryView, offer: RememberOffer, rowId: nu
 
 // A memory made by hand on the list: the payee as typed, the words split on spaces or commas (lower case, the way the
 // server keeps them), in either direction. replaces: the memory a change takes the place of.
-export const handDraft = (payee: string, words: string, account: string, replaces?: number): MemoryDraft => ({
+export const handDraft = (payee: string, words: string, account: string, replaces?: number,
+                          direction: MemoryDraft['direction'] = null): MemoryDraft => ({
   payee: payee.trim(),
   words: words.split(/[\s,]+/).filter(Boolean).map(w => w.toLowerCase()),
-  direction: null,
+  direction,   // a change keeps the memory's direction; the form has no field for it
   account_code: account,
   how: 'by_hand',
   ...(replaces === undefined ? {} : { replaces }),
 })
+
+// The question a page is asking about a line just coded (the prompt after a change): the row as the year now has it,
+// the account chosen, how, which asking it is (n), and what was said once it was answered (done).
+export interface Asked<R> {
+  row: R
+  account: string
+  how: 'correction' | 'question'
+  n: number
+  done?: string
+}
+
+// Whether to ask after a change, given the question being asked now (was): a bank or card line coded to an account asks
+// anew (n + 1); the same account again, after the question was answered, does not; a change that takes the asked line
+// off that account (Revert) takes the question away; any other change leaves it as it is.
+export function askingAfter<R extends Pick<Transaction, 'document_type' | 'account_code'> & { id: number }>(
+  was: Asked<R> | null, row: R | undefined, rowId: number, change: RowChange, how: Asked<R>['how'],
+): Asked<R> | null {
+  const account = accountToRemember(row, change)
+  if (row && account) {
+    if (was?.done !== undefined && was.row.id === row.id && was.account === account) return was
+    return { row, account, how, n: (was?.n ?? 0) + 1 }
+  }
+  return was?.row.id === rowId && row?.account_code !== was.account ? null : was
+}
 
 // The account a person's change codes a bank or card line to, which the page then offers to remember; null for any
 // other change, or another kind of row.

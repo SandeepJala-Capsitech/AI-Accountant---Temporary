@@ -7,7 +7,7 @@ import RememberPrompt, { type Asking } from '@/components/RememberPrompt'
 import type { Transaction } from '@/lib/api'
 import { addManualRows, changeRow, type Ledger, type RowChange, type SavedRow } from '@/lib/clients'
 import { lineTemplate, newRowFrom, type EditDraft } from '@/lib/clientRules'
-import { accountToRemember } from '@/lib/remember'
+import { askingAfter, type Asked } from '@/lib/remember'
 
 // The prompt to remember a line's coding, and the row it is about, for the page to show under that row; or, away
 // from it, naming the line (show(true)).
@@ -33,7 +33,7 @@ export function useRowDialogs(): {
   const [editing, setEditing] = useState<SavedRow | null>(null)
   const [adding, setAdding] = useState<{ template: Transaction; title: string } | null>(null)   // a row being added
   // The line just coded, to remember or not; n tells one asking from the next about the same line.
-  const [asking, setAsking] = useState<(Asking & { n: number; done?: string }) | null>(null)
+  const [asking, setAsking] = useState<Asked<SavedRow> | null>(null)
   const add = (lineOf: SavedRow | null) => setAdding({
     template: lineTemplate(lineOf),
     title: lineOf ? `Add a line to ${lineOf.counterparty ?? 'this document'}` : 'Add a transaction',
@@ -42,9 +42,7 @@ export function useRowDialogs(): {
   // a change that takes the line being asked about off that account (Revert) takes the question away.
   const offer = (next: Ledger, rowId: number, change: RowChange, how: Asking['how']) => {
     const row = next.transactions.find(r => r.id === rowId)
-    const account = accountToRemember(row, change)
-    if (row && account) setAsking(was => ({ row, account, how, n: (was?.n ?? 0) + 1 }))   // a new change asks anew
-    else setAsking(was => (was?.row.id === rowId && row?.account_code !== was.account ? null : was))
+    setAsking(was => askingAfter(was, row, rowId, change, how))
   }
   const saveNew = async (draft: EditDraft) => {
     if (!adding) return

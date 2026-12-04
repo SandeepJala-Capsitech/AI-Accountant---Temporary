@@ -31,7 +31,7 @@ export default function MemoryForm({ changing, onSaved, onCancel }: {
     setWorking(true)
     setError('')
     try {
-      await makeMemory(client.id, handDraft(payee, words, account, changing?.id))
+      await makeMemory(client.id, handDraft(payee, words, account, changing?.id, changing?.direction))
       await onSaved()
     } catch (err) {
       setError(message(err))

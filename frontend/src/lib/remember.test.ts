@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { MemoryView, RememberOffer } from './clients.ts'
 import {
-  accountToRemember, contradictionText, draftFrom, forgetQuestion, handDraft, linesText, madeText, memoryHeading, memoryMarks,
+  accountToRemember, contradictionText, draftFrom, forgetQuestion, handDraft, askingAfter, linesText, madeText, memoryHeading, memoryMarks,
   overlapText, promptText, rememberedText, updateDraft, updatedText,
 } from './remember.ts'
 
@@ -126,4 +126,40 @@ test('a memory made by hand: trimmed, its words split on spaces and commas, lowe
 
 test('forgetting names the memory in the same words wherever it is asked', () => {
   assert.match(forgetQuestion(view({ description: 'TROOLI' })), /^Forget TROOLI → Telephone and Internet\?/)
+})
+
+test('changing a memory keeps its direction; adding one has none', () => {
+  assert.equal(handDraft('AMAZON', 'kindle', '7504', 9, 'out').direction, 'out')
+  assert.equal(handDraft('AMAZON', 'kindle', '7504', 9).direction, null)
+})
+
+const line = (id: number, account_code: string) => ({ id, document_type: 'statement', account_code })
+const asked = (change: object = {}) =>
+  ({ row: line(1, '7502'), account: '7502', how: 'correction' as const, n: 1, ...change })
+
+test('coding a bank line to an account asks, anew for each change', () => {
+  const first = askingAfter(null, line(1, '7502'), 1, { account_code: '7502' }, 'correction')
+  assert.deepEqual(first, { row: line(1, '7502'), account: '7502', how: 'correction', n: 1 })
+  assert.equal(askingAfter(first, line(2, '7504'), 2, { account_code: '7504' }, 'question')?.n, 2)
+})
+
+test('a change that is no account change asks nothing, and leaves the question as it was', () => {
+  const was = asked()
+  assert.equal(askingAfter(null, line(1, '7502'), 1, { include: true }, 'question'), null)
+  assert.equal(askingAfter(was, line(1, '7502'), 1, { include: true }, 'question'), was)
+  assert.equal(askingAfter(was, { ...line(5, '7000'), document_type: 'invoice' }, 5, { account_code: '7000' }, 'question'), was)
+})
+
+test('a change that takes the asked line off the account (Revert) takes the question away', () => {
+  assert.equal(askingAfter(asked(), line(1, '7501'), 1, { revert: true }, 'question'), null)
+  assert.equal(askingAfter(asked(), line(2, '7501'), 2, { revert: true }, 'question')?.account, '7502')
+})
+
+test('a question answered with Always or Update is not asked again for that change', () => {
+  const answered = asked({ done: 'Remembered: TROOLI LTD lines go to Telephone and Internet.' })
+  assert.equal(askingAfter(answered, line(1, '7502'), 1, { account_code: '7502' }, 'question'), answered)
+  // but a different account for the line is a new change
+  const other = askingAfter(answered, line(1, '7504'), 1, { account_code: '7504' }, 'correction')
+  assert.equal(other?.done, undefined)
+  assert.equal(other?.n, 2)
 })
