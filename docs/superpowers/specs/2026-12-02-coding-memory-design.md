@@ -209,6 +209,36 @@ Each of these is a change in the log (`memory_made`, actor `user`), so the upkee
   Success: the same-account rate on months four to twelve rises, and no line the memories don't match changes.
 - In the app: the overview says how many lines memories coded this year, and the memory list how many each codes.
 
+Result of the learning test (`python -m eval.memory_learning eval/private/workbooks`; the first three months of each
+year make the memories, the rest are scored; `before` and `after` are the share of later lines coded as the
+accountant coded them):
+
+| company | lines_later | before | after | changed | fixed | worse | changed_without_memory | memories | refused |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| 2102-commodities | 16 | 100.0% | 100.0% | 0 | 0 | 0 | 0 | 2 | 0 |
+| 3am-an | 263 | 49.4% | 62.0% | 33 | 33 | 0 | 0 | 7 | 1 |
+| 3d-planning | 1074 | 26.5% | 54.8% | 394 | 338 | 34 | 0 | 130 | 14 |
+| 4green1red | 270 | 69.3% | 50.7% | 133 | 19 | 69 | 0 | 24 | 0 |
+| avanti-cic | 270 | 45.2% | 50.4% | 14 | 14 | 0 | 0 | 8 | 8 |
+| beatty-2025 | 59 | 27.1% | 74.6% | 37 | 28 | 0 | 0 | 3 | 0 |
+| beatty-2026 | 40 | 22.5% | 92.5% | 28 | 28 | 0 | 0 | 5 | 0 |
+| green-courier | 5812 | 82.4% | 89.9% | 519 | 477 | 42 | 0 | 119 | 6 |
+| jen-c-events | 52 | 46.2% | 51.9% | 3 | 3 | 0 | 0 | 3 | 0 |
+| lumiadd | 206 | 71.8% | 81.1% | 19 | 19 | 0 | 0 | 14 | 2 |
+| mint-2024-25 | 47 | 66.0% | 85.1% | 9 | 9 | 0 | 0 | 1 | 0 |
+| mint-2025-26 | 81 | 77.8% | 85.2% | 6 | 6 | 0 | 0 | 3 | 1 |
+| pitch-direct | 34 | 79.4% | 85.3% | 2 | 2 | 0 | 0 | 5 | 0 |
+| TOTAL | 8224 | 71.1% | 81.2% | 1197 | 976 | 145 | 0 | 324 | 32 |
+
+Across 8,224 later lines the same-account rate rises from 71.1% to 81.2% (976 lines fixed), and no line a memory
+doesn't match changes. But `worse` is 145 lines (right before, wrong after) and 4green1red falls from 69.3% to 50.7%.
+The harm comes from three things: a payee memory also matches a line whose description merely contains the payee's
+words ("tide" matches every "Tide Card" line; short names like "p j" or "h m" match initials in other names); payees
+the accountant coded to different accounts later in the year than in the first months (3d-planning's card spending,
+a director's loan early and expenses after); and transfers between the client's own accounts, which matching
+excludes in the app but this test ignores. These are for the builder to weigh (for example, a payee found only in the
+description should not match on its own), not tuned away in the test.
+
 ## Phasing
 
 1. Client memory: the model, the overlay in matching, the `remembered` issue, the Always / Just this once prompt on
