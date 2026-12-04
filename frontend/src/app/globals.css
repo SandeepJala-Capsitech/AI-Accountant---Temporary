@@ -660,6 +660,9 @@ textarea.input.composer-text { min-height: 36px; max-height: 200px; padding: 8px
 .client-details[open] > summary, .memory-list[open] > summary { margin-bottom: 14px; }
 /* The client's coding memory: forgotten ones stay listed, muted. */
 .memory-list .badge { margin-top: 4px; }
+.memory-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px; margin-top: 12px; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); }
+.memory-form label { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
+.memory-form .field-error { flex-basis: 100%; }
 .memory-forgotten td { color: var(--muted); }
 /* Always / Just this once, after a person codes a bank or card line: under the row in its panel, or above the AI
    review's list once the line's card has left it. */

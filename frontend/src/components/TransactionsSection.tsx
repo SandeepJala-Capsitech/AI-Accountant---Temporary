@@ -6,7 +6,7 @@ import { useClientYear } from '@/components/ClientYearContext'
 import { useConfirm } from '@/components/ConfirmDialog'
 import TransactionsTable from '@/components/TransactionsTable'
 import { useRowDialogs } from '@/components/useRowDialogs'
-import { changeRow, forgetMemory, removeRow, type RowChange, type SavedRow } from '@/lib/clients'
+import { changeRow, forgetMemory, listMemories, removeRow, type RowChange, type SavedRow } from '@/lib/clients'
 import { CLOSED_YEAR_NOTICE } from '@/lib/clientRules'
 import { linkedRows, money, removedForGood } from '@/lib/ledger'
 import { forgetQuestion } from '@/lib/remember'
@@ -46,9 +46,11 @@ export default function TransactionsSection() {
   }
   // Forget this, on a line the client's memory coded: its lines go back to how they were read.
   const forget = async (memoryId: number) => {
-    if (!(await ask(forgetQuestion(), 'Forget'))) return
     setError('')
     try {
+      // The question names the memory; if the list can't be read, it asks without.
+      const named = (await listMemories(client.id, year.start).catch(() => [])).find(m => m.id === memoryId)
+      if (!(await ask(forgetQuestion(named), 'Forget'))) return
       await forgetMemory(client.id, memoryId)
       await reload()
     } catch (e) { setError(message(e)) }

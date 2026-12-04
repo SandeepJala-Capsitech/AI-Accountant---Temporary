@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { MemoryView, RememberOffer } from './clients.ts'
 import {
-  accountToRemember, contradictionText, draftFrom, forgetQuestion, linesText, madeText, memoryHeading, memoryMarks,
+  accountToRemember, contradictionText, draftFrom, forgetQuestion, handDraft, linesText, madeText, memoryHeading, memoryMarks,
   overlapText, promptText, rememberedText, updateDraft, updatedText,
 } from './remember.ts'
 
@@ -87,7 +87,7 @@ test('the memory list’s heading counts the memories in use and the lines they 
                'Coding memory: 2 memories, coding 7 lines this year')
   assert.equal(memoryHeading([view({ lines: 1 })]), 'Coding memory: 1 memory, coding 1 line this year')
   assert.equal(memoryHeading([]), 'Coding memory: no memories')
-  assert.equal(memoryHeading([forgotten]), 'Coding memory: no memories')
+  assert.equal(memoryHeading([forgotten]), 'Coding memory: no memories in use')
 })
 
 test('another memory whose lines Always would take is named, without a count', () => {
@@ -115,4 +115,15 @@ test('forgetting asks first, naming the memory when it is known', () => {
   assert.equal(forgetQuestion(view()),
                'Forget TROOLI LTD → Telephone and Internet? The lines it codes go back to how they were read.')
   assert.equal(forgetQuestion(), 'Forget this memory? The lines it codes go back to how they were read.')
+})
+
+test('a memory made by hand: trimmed, its words split on spaces and commas, lower case, nothing dropped but empties', () => {
+  assert.deepEqual(handDraft('  ', ' Longcroft,  FARM ,, ', '2330'),
+                   { payee: '', words: ['longcroft', 'farm'], direction: null, account_code: '2330', how: 'by_hand' })
+  assert.deepEqual(handDraft(' AMAZON ', '', '7502', 9),
+                   { payee: 'AMAZON', words: [], direction: null, account_code: '7502', how: 'by_hand', replaces: 9 })
+})
+
+test('forgetting names the memory in the same words wherever it is asked', () => {
+  assert.match(forgetQuestion(view({ description: 'TROOLI' })), /^Forget TROOLI → Telephone and Internet\?/)
 })

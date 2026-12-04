@@ -33,7 +33,7 @@ export function useRowDialogs(): {
   const [editing, setEditing] = useState<SavedRow | null>(null)
   const [adding, setAdding] = useState<{ template: Transaction; title: string } | null>(null)   // a row being added
   // The line just coded, to remember or not; n tells one asking from the next about the same line.
-  const [asking, setAsking] = useState<(Asking & { n: number }) | null>(null)
+  const [asking, setAsking] = useState<(Asking & { n: number; done?: string }) | null>(null)
   const add = (lineOf: SavedRow | null) => setAdding({
     template: lineTemplate(lineOf),
     title: lineOf ? `Add a line to ${lineOf.counterparty ?? 'this document'}` : 'Add a transaction',
@@ -43,7 +43,7 @@ export function useRowDialogs(): {
   const offer = (next: Ledger, rowId: number, change: RowChange, how: Asking['how']) => {
     const row = next.transactions.find(r => r.id === rowId)
     const account = accountToRemember(row, change)
-    if (row && account) setAsking(was => ({ row, account, how, n: (was?.n ?? 0) + 1 }))
+    if (row && account) setAsking(was => ({ row, account, how, n: (was?.n ?? 0) + 1 }))   // a new change asks anew
     else setAsking(was => (was?.row.id === rowId && row?.account_code !== was.account ? null : was))
   }
   const saveNew = async (draft: EditDraft) => {
@@ -72,7 +72,9 @@ export function useRowDialogs(): {
   )
   const prompt = asking && {
     rowId: asking.row.id,
-    show: (named = false) => <RememberPrompt key={asking.n} asking={asking} named={named} onClose={() => setAsking(null)} />,
+    show: (named = false) => <RememberPrompt key={asking.n} asking={asking} named={named} done={asking.done}
+                          onDone={said => setAsking(was => (was?.n === asking.n ? { ...was, done: said } : was))}
+                          onClose={() => setAsking(null)} />,
   }
   return { edit: setEditing, add, remember: (next, rowId, change) => offer(next, rowId, change, 'question'), prompt, dialogs }
 }

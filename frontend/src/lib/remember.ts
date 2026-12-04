@@ -50,6 +50,17 @@ export const updateDraft = (current: MemoryView, offer: RememberOffer, rowId: nu
   ({ payee: current.payee, words: [...current.words], direction: current.direction, account_code: offer.account_code,
      how, from_row: rowId, replaces: current.id })
 
+// A memory made by hand on the list: the payee as typed, the words split on spaces or commas (lower case, the way the
+// server keeps them), in either direction. replaces: the memory a change takes the place of.
+export const handDraft = (payee: string, words: string, account: string, replaces?: number): MemoryDraft => ({
+  payee: payee.trim(),
+  words: words.split(/[\s,]+/).filter(Boolean).map(w => w.toLowerCase()),
+  direction: null,
+  account_code: account,
+  how: 'by_hand',
+  ...(replaces === undefined ? {} : { replaces }),
+})
+
 // The account a person's change codes a bank or card line to, which the page then offers to remember; null for any
 // other change, or another kind of row.
 export const accountToRemember = (row: Pick<Transaction, 'document_type'> | undefined, change: RowChange): string | null =>
@@ -58,7 +69,7 @@ export const accountToRemember = (row: Pick<Transaction, 'document_type'> | unde
 // The memory list's heading: the memories in use, and the lines of the year they code.
 export function memoryHeading(memories: MemoryView[]): string {
   const used = memories.filter(m => !m.forgotten_at)
-  if (!used.length) return 'Coding memory: no memories'
+  if (!used.length) return memories.length ? 'Coding memory: no memories in use' : 'Coding memory: no memories'
   const lines = used.reduce((sum, m) => sum + m.lines, 0)
   return `Coding memory: ${plural(used.length, 'memory', 'memories')}, coding ${plural(lines, 'line', 'lines')} this year`
 }

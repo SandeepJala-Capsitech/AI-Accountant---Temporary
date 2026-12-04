@@ -24,9 +24,11 @@ export interface Asking {
 // everything, or no payee at all) says why, and offers only a rule on words, or nothing. A line a memory codes asks
 // whether to update the memory or change just this line. An account no memory can keep (a bank, Suspense) asks nothing.
 // Shown away from the row (named), it names the line first.
-export default function RememberPrompt({ asking, named = false, onClose }: {
+export default function RememberPrompt({ asking, named = false, done: answered = '', onDone, onClose }: {
   asking: Asking
   named?: boolean
+  done?: string             // what was said when it was answered: the question does not come back on this page visit
+  onDone: (said: string) => void
   onClose: () => void
 }) {
   const { client, reload } = useClientYear()
@@ -35,11 +37,12 @@ export default function RememberPrompt({ asking, named = false, onClose }: {
   const [words, setWords] = useState<string[]>([])                  // the words chosen to narrow the rule
   const [narrowed, setNarrowed] = useState<{ words: string; offer: RememberOffer } | null>(null)   // its offer
   const [working, setWorking] = useState(false)
-  const [done, setDone] = useState('')
+  const [done, setDone] = useState(answered)
   const [error, setError] = useState('')
   const wordsKey = words.join(' ')
 
   useEffect(() => {
+    if (answered) return
     let current = true
     rememberOffer(client.id, row.id, account)
       .then(found => {
@@ -74,6 +77,7 @@ export default function RememberPrompt({ asking, named = false, onClose }: {
     try {
       await makeMemory(client.id, draft)
       setDone(said)
+      onDone(said)
       await reload()   // the memory recodes the payee's other lines
     } catch (e) {
       setError(message(e))
@@ -88,18 +92,20 @@ export default function RememberPrompt({ asking, named = false, onClose }: {
       {children}
     </div>
   )
-  if (done) return box(<span>{done}</span>)
+  // The question and what is said once it is answered are announced; the region is there before either appears.
+  const live = (content: ReactNode) => <div aria-live="polite">{content}</div>
+  if (done) return live(box(<span>{done}</span>))
   if (error) {
-    return box(<>
+    return live(box(<>
       <span className="field-error">{error}</span>
       <span className="issue-actions"><button type="button" className="btn btn-small" onClick={onClose}>Close</button></span>
-    </>)
+    </>))
   }
-  if (!first) return null
+  if (!first) return live(null)
 
   const current = first.current
   if (current) {
-    return box(<>
+    return live(box(<>
       <span>{contradictionText(current, first.account_name)}</span>
       <span className="issue-actions">
         <button type="button" className="btn btn-small btn-primary" disabled={working}
@@ -108,23 +114,23 @@ export default function RememberPrompt({ asking, named = false, onClose }: {
         </button>
         <button type="button" className="btn btn-small" disabled={working} onClick={onClose}>Just this line</button>
       </span>
-    </>)
+    </>))
   }
 
   const choices = first.words_choices
   // Nothing can be remembered: the payee can't be, and no words tell its lines apart.
   if (first.refused && !choices.length) {
-    return box(<>
+    return live(box(<>
       <span>{first.refused}</span>
       <span className="issue-actions">
         <button type="button" className="btn btn-small" onClick={onClose}>Just this once</button>
       </span>
-    </>)
+    </>))
   }
 
   // The offer for the rule as chosen; while a narrower one is being counted, none.
   const shown = !wordsKey ? first : narrowed?.words === wordsKey ? narrowed.offer : null
-  return box(<>
+  return live(box(<>
     {first.refused && <div className="muted">{first.refused}</div>}
     <span>{promptText(first, client.name, words)}</span>
     {shown && shown.lines > 0 && <span className="muted"> That’s this line {linesText(shown.lines)} in the open years.</span>}
@@ -143,5 +149,5 @@ export default function RememberPrompt({ asking, named = false, onClose }: {
       </button>
       <button type="button" className="btn btn-small" disabled={working} onClick={onClose}>Just this once</button>
     </span>
-  </>)
+  </>))
 }

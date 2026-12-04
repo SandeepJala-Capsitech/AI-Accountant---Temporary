@@ -3,13 +3,14 @@
 import { useEffect, useState } from 'react'
 import { useClientYear } from '@/components/ClientYearContext'
 import { useConfirm } from '@/components/ConfirmDialog'
+import MemoryForm from '@/components/MemoryForm'
 import { forgetMemory, listMemories, type MemoryView } from '@/lib/clients'
 import { forgetQuestion, madeText, memoryHeading, memoryMarks } from '@/lib/remember'
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 // The client's coding memory, on the Overview, folded until opened: each memory, what it matches, the account, who
-// made it and when, the year's lines it codes, and Forget. One that matches lines another codes too, one people keep
+// made it and when, the year's lines it codes, and Change and Forget; Add a memory makes one by hand. One that matches lines another codes too, one people keep
 // overriding, and one forgotten are marked. A closed year or an archived client lists them with no Forget.
 export default function MemoryList() {
   const { client, year, ledger, reload } = useClientYear()
@@ -17,6 +18,8 @@ export default function MemoryList() {
   const [memories, setMemories] = useState<MemoryView[] | null>(null)
   const [error, setError] = useState('')
   const [forgetting, setForgetting] = useState<number | null>(null)
+  // The form open: for a new memory, or to change the one whose id it holds.
+  const [formFor, setFormFor] = useState<'new' | number | null>(null)
   const readOnly = year.closed || client.archived
 
   // They are counted over the year's rows, so they are read again whenever the rows are.
@@ -43,6 +46,13 @@ export default function MemoryList() {
     }
   }
 
+  // A saved memory is listed at once, and its lines are coded once the year is read again.
+  const saved = async () => {
+    setFormFor(null)
+    await reload()
+  }
+  const label = (m: MemoryView) => `${m.description} → ${m.account_name}`
+
   return (
     <>
       <details className="card section memory-list">
@@ -63,7 +73,7 @@ export default function MemoryList() {
                   <th>Account</th>
                   <th>Made</th>
                   <th className="num">Lines this year</th>
-                  <th aria-label="Forget" />
+                  <th aria-label="Change or forget" />
                 </tr>
               </thead>
               <tbody>
@@ -82,9 +92,15 @@ export default function MemoryList() {
                     <td className="num">{m.forgotten_at ? '—' : m.lines}</td>
                     <td className="num">
                       {!m.forgotten_at && !readOnly && (
-                        <button type="button" className="btn btn-small" disabled={forgetting !== null} onClick={() => forget(m)}>
-                          {forgetting === m.id ? 'Forgetting…' : 'Forget'}
-                        </button>
+                        <>
+                          <button type="button" className="btn btn-small" aria-label={`Change ${label(m)}`}
+                                  disabled={forgetting !== null} onClick={() => setFormFor(m.id)}>Change</button>
+                          {' '}
+                          <button type="button" className="btn btn-small" aria-label={`Forget ${label(m)}`}
+                                  disabled={forgetting !== null} onClick={() => forget(m)}>
+                            {forgetting === m.id ? 'Forgetting…' : 'Forget'}
+                          </button>
+                        </>
                       )}
                     </td>
                   </tr>
@@ -93,6 +109,12 @@ export default function MemoryList() {
             </table>
           </div>
         )}
+        {!readOnly && memories && (formFor === null ? (
+          <p><button type="button" className="btn btn-small" onClick={() => setFormFor('new')}>Add a memory</button></p>
+        ) : (
+          <MemoryForm key={formFor} changing={memories.find(m => m.id === formFor)} onSaved={saved}
+                      onCancel={() => setFormFor(null)} />
+        ))}
       </details>
       {dialog}
     </>
