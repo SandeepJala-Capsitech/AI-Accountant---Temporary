@@ -20,7 +20,7 @@ from langchain_core.tools import BaseTool
 from pydantic import BeforeValidator, Field
 from pydantic_core import to_jsonable_python
 
-from ledgersync import books, documents, ledger_book, questions
+from ledgersync import books, documents, ledger_book, questions, remembering
 from ledgersync.blobs import BlobStore
 from ledgersync.checks import booked
 from ledgersync.errors import InvalidInput, InvalidTransactions, NotFound
@@ -545,6 +545,37 @@ def make_tools(deps: AgentDeps, actor: str) -> list[BaseTool]:
                      "note": "Changed. A question you asked about this row closes by itself after this turn."})
 
     @tool
+    def remember_coding(row_id: Annotated[int, Field(description="A bank or card line the person coded or means.")],
+                        account_code: Annotated[str, Field(description="The account to code its payee's lines to.")],
+                        reason: Annotated[str, Field(min_length=1, max_length=400,
+                                                     description="What the person said, in a sentence they will read.")],
+                        runtime: ToolRuntime[ChatContext],
+                        words: Annotated[list[str], Field(description="Words that narrow the rule to lines holding "
+                                                                       "them; only when the person gives them, or the "
+                                                                       "payee sells everything.")] = [],
+                        replaces: Annotated[Optional[int], Field(description="The memory to take the place of, only "
+                                                                              "when the person said to update it.")]
+                        = None) -> dict:
+        """Remembers, for this client, that the payee of a bank or card line is always coded to an account (or, with
+        words, lines holding those words), as the person in this chat said: "always", "every time", "from now on". It
+        codes the client's other matching lines now and later, and is shown as a change they can see. Use it only when
+        the person says so, never on your own judgement, and it is refused in a background review. The result says how
+        many other lines it will recode, or why nothing was made, or that a memory already codes the line to another
+        account: then ask the person whether to update it or change just this line, and call again with replaces."""
+        ctx = runtime.context
+        if ctx.trigger != "chat":
+            _step(runtime, "Didn't remember a coding", "failed", "Only a person in a chat can ask for this.")
+            return {"status": "refused", "why": "remember_coding makes a rule a person asked for in a chat."}
+        _step(runtime, f"Remembering row {row_id}'s coding…")
+        with deps.locks.hold(ctx.client_id):
+            result = remembering.remember_in_chat(store, records, ctx.client_id, row_id, account_code, words, replaces)
+        if result["status"] == "refused":
+            _step(runtime, "Didn't remember a coding", "failed", result["why"])
+        else:
+            _step(runtime, result.get("summary", "Asking about the memory"), "done")
+        return _out(result)
+
+    @tool
     def ask_user(row_ids: Annotated[list[int], Field(description="The rows the question is about.")],
                  question: Annotated[str, Field(min_length=1, max_length=300,
                                                 description="One specific question, in a plain sentence.")],
@@ -754,6 +785,6 @@ def make_tools(deps: AgentDeps, actor: str) -> list[BaseTool]:
 
     # hand_over is the specialists' own: the lead accountant is never offered it (specialists.PROFILES).
     return [get_overview, list_issues, list_rows, get_row, list_documents, read_document, resolve_issue, edit_row,
-            ask_user,
+            remember_coding, ask_user,
             close_question, offer_answer, list_questions, list_decisions, list_changes, get_trial_balance, get_vat_figures,
             hand_over]

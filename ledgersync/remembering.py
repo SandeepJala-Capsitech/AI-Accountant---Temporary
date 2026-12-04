@@ -10,7 +10,7 @@ from typing import Iterable, Optional, Sequence
 from . import books, ledger, matching, memory, payees
 from .accounts import BY_CODE
 from .errors import InvalidInput, NotFound
-from .models import BusinessSettings, Memory, MemoryDraft, MemoryView, RememberOffer, Transaction
+from .models import BusinessSettings, ChangeDraft, Memory, MemoryDraft, MemoryView, RememberOffer, Transaction
 from .store_mongo import MongoStore
 
 NO_PAYEE = "This line names no payee, so only words can be remembered."
@@ -156,3 +156,40 @@ def forget(store: MongoStore, client_id: int, memory_id: int) -> Memory:
     an unknown client or memory, or one forgotten already."""
     ledger.require_active(store.get_client(client_id))
     return store.forget_memory(client_id, memory_id)
+
+
+def _lines(n: int) -> str:
+    return f"{n} other line{'' if n == 1 else 's'}"
+
+
+def remember_in_chat(store: MongoStore, records, client_id: int, row_id: int, account_code: str,
+                     words: Iterable[str] = (), replaces: Optional[int] = None) -> dict:
+    """What the chat does when the person says a coding should always hold: offers the rule, makes it, and records
+    the change as the person's, in the chat (the turn settles the books itself afterwards). Gives the result as the
+    model is told it: status "remembered" (with a note saying what it will recode), "ask" (the row is coded by a memory
+    for another account, so the person decides between updating it and changing just this line; nothing is made until
+    called again with replaces), or "refused" (why, in a sentence). Nothing is made unless it is remembered."""
+    words = words_of(words)
+    try:
+        found = offer(store, client_id, row_id, account_code, words)
+        if found.refused and not words:
+            return {"status": "refused", "why": found.refused}
+        current = found.current
+        if current and current.account_code == account_code and replaces is None:
+            return {"status": "refused", "why": f"{memory.describe(current)} already codes this line to "
+                                                f"{found.account_name}."}
+        if current and current.account_code != account_code and replaces is None:
+            return {"status": "ask", "memory_id": current.id,
+                    "note": f"{memory.describe(current)} already codes this line to {current.account_name}. Ask the "
+                            "person: update the memory to the new account, or change just this line? To update it, "
+                            f"call again with replaces={current.id}; for just this line, use edit_row."}
+        made = make(store, client_id, MemoryDraft(
+            payee=found.payee, words=words, account_code=account_code, how="chat", made_by="user", from_row=row_id,
+            replaces=replaces))
+    except InvalidInput as e:
+        return {"status": "refused", "why": str(e)}
+    records.add_change(ChangeDraft(client_id=client_id, year_start=None, actor="user", kind="memory_made",
+                                   row_ids=[row_id], in_chat=True, summary=summary("Remembered", made)))
+    return {"status": "remembered", "memory_id": made.id, "summary": summary("Remembered", made),
+            "note": f"Remembered. It will recode {_lines(found.lines)} of this client's open years "
+                    f"to {found.account_name}." + (f" It takes the place of memory {replaces}." if replaces else "")}

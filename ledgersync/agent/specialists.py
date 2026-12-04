@@ -17,7 +17,7 @@ from .router import BOOKKEEPER, LEAD, REPORTER, REVIEWER, TAX
 
 # The agent's tools, in the order make_tools gives them (tests/test_specialists.py holds the two together).
 ALL_TOOLS = ("get_overview", "list_issues", "list_rows", "get_row", "list_documents", "read_document", "resolve_issue",
-             "edit_row", "ask_user", "close_question", "offer_answer", "list_questions", "list_decisions",
+             "edit_row", "remember_coding", "ask_user", "close_question", "offer_answer", "list_questions", "list_decisions",
              "list_changes", "get_trial_balance", "get_vat_figures")
 HAND_OVER = "hand_over"   # the specialists' one tool of their own: the rest of the turn goes to the lead accountant
 

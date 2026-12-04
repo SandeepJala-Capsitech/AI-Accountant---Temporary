@@ -591,7 +591,8 @@ def test_only_a_checked_resolution_can_set_a_date():
 
     tools = make_tools(AgentDeps(store=None, records=None, blobs=None), actor="agent:test")
     assert {t.name for t in tools} == {"get_overview", "list_issues", "list_rows", "get_row", "list_documents", "read_document",
-                                       "resolve_issue", "edit_row", "ask_user", "close_question", "offer_answer",
+                                       "resolve_issue", "edit_row", "remember_coding", "ask_user",
+                                       "close_question", "offer_answer",
                                        "list_questions",
                                        "list_decisions", "list_changes", "get_trial_balance", "get_vat_figures",
                                        "hand_over"}   # the specialists' own: it changes who works, never a row
@@ -1174,3 +1175,98 @@ def test_list_questions_keeps_a_closed_years_own_questions_in_its_chat():
         closed_years=[SimpleNamespace(start=year)])), records=SimpleNamespace(questions=lambda *_: [asked]))
     listed = open_questions(deps, ChatContext(client_id=1, thread_id="t", year_start=year))["questions"]
     assert [x["question_id"] for x in listed] == ["q1"]
+
+
+# ─── Remembering a coding on the person's word ─────────────────────────────────
+
+def _trooli(**fields):
+    fields = {"date": dt.date(2026, 10, 19), **fields}
+    return row(gross=Decimal("30.00"), account_code="7600", counterparty="TROOLI LTD",
+               document_type="statement", description="TROOLI LTD monthly", **fields)
+
+
+def _two_trooli_lines(store, client_id) -> tuple[int, int]:
+    add_rows(store, client_id, _trooli(), _trooli(date=dt.date(2026, 11, 19)), year_start=YEAR)
+    first, second = (r.id for r in store.rows(client_id) if r.tx.counterparty == "TROOLI LTD")
+    return first, second
+
+
+@pytest.mark.mongo
+def test_the_agent_remembers_a_coding_the_person_says_to_always_use(mongo_store, deps, acme):
+    first, _ = _two_trooli_lines(mongo_store, acme)
+    args = dict(row_id=first, account_code="7502", reason="The person said always")
+    model = ScriptedChatModel(replies=[call("remember_coding", **args), say("Remembered.")])
+    agent = build_agent(SETTINGS, deps, model=model, checkpointer=InMemorySaver())
+
+    list(stream_turn(agent, context(acme), "Always code TROOLI to Telephone and Internet."))
+
+    [made] = mongo_store.get_client(acme).memories
+    assert (made.how, made.made_by, made.account_code, made.from_row) == ("chat", "user", "7502", first)
+    result = json.loads(answered(model, 1)[0].content)
+    assert result["status"] == "remembered" and "1 other line" in result["note"]
+    [change] = [c for c in deps.records.changes(acme) if c.kind == "memory_made"]
+    assert (change.actor, change.in_chat, change.year_start, change.row_ids) == ("user", True, None, [first])
+    assert change.summary == "Remembered: TROOLI → Telephone and Internet"
+
+
+@pytest.mark.mongo
+def test_remember_coding_refuses_what_cant_be_remembered(mongo_store, deps, acme):
+    first, _ = _two_trooli_lines(mongo_store, acme)
+    model = ScriptedChatModel(replies=[
+        call("remember_coding", row_id=first, account_code="9998", reason="Always."), say("Couldn't.")])
+    agent = build_agent(SETTINGS, deps, model=model, checkpointer=InMemorySaver())
+
+    list(stream_turn(agent, context(acme), "Always put it in suspense."))
+
+    result = json.loads(answered(model, 1)[0].content)
+    assert result["status"] == "refused" and result["why"]
+    assert mongo_store.get_client(acme).memories == []
+    assert [c for c in deps.records.changes(acme) if c.kind == "memory_made"] == []
+
+
+@pytest.mark.mongo
+def test_remember_coding_asks_before_replacing_a_memory_and_replaces_only_when_told(mongo_store, deps, acme):
+    first, _ = _two_trooli_lines(mongo_store, acme)
+    mine = lambda to, **more: call("remember_coding", row_id=first, account_code=to, reason="Always.", **more)
+    model = ScriptedChatModel(replies=[mine("7502"), say("Done."),
+                                       mine("7400"), say("Do you want to update the memory, or just this line?")])
+    agent = build_agent(SETTINGS, deps, model=model, checkpointer=InMemorySaver())
+    list(stream_turn(agent, context(acme), "Always code TROOLI to Telephone and Internet."))
+    [old] = mongo_store.get_client(acme).memories
+
+    list(stream_turn(agent, context(acme), "Always code TROOLI to Travel."))   # the model's second call, no replaces
+
+    asked = json.loads(answered(model, 3)[0].content)
+    assert asked["status"] == "ask" and "update the memory" in asked["note"].lower()
+    assert len(mongo_store.get_client(acme).memories) == 1
+
+    model = ScriptedChatModel(replies=[mine("7400", replaces=old.id), say("Updated.")])
+    agent = build_agent(SETTINGS, deps, model=model, checkpointer=InMemorySaver())
+    list(stream_turn(agent, context(acme), "Update the memory."))
+    assert json.loads(answered(model, 1)[0].content)["status"] == "remembered"
+    assert sorted((m.account_code, m.replaces) for m in mongo_store.get_client(acme).memories) == [
+        ("7400", old.id), ("7502", None)]
+
+
+@pytest.mark.mongo
+def test_remember_coding_is_refused_in_a_background_review(mongo_store, deps, acme):
+    first, _ = _two_trooli_lines(mongo_store, acme)
+    model = ScriptedChatModel(replies=[
+        call("remember_coding", row_id=first, account_code="7502", reason="Always."), say("Left it.")])
+    agent = build_agent(SETTINGS, deps, model=model, checkpointer=InMemorySaver())
+
+    list(stream_turn(agent, background(acme), "Review."))
+
+    assert json.loads(answered(model, 1)[0].content)["status"] == "refused"
+    assert mongo_store.get_client(acme).memories == []
+
+
+def test_the_prompt_says_to_remember_only_on_the_persons_word():
+    assert "only when the person says" in SYSTEM_PROMPT and "remember_coding" in SYSTEM_PROMPT
+
+
+def test_the_background_reviewer_cannot_remember_a_coding():
+    from ledgersync.agent.specialists import PROFILES
+    assert "remember_coding" in PROFILES["lead"].tools
+    assert "remember_coding" not in PROFILES["reviewer"].tools
+    assert "remember_coding" not in PROFILES["reviewer"].prompt
