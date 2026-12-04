@@ -4,6 +4,7 @@ import Link from 'next/link'
 import { useEffect, useState, type ReactNode } from 'react'
 import ClientDialog from '@/components/ClientDialog'
 import { useClientYear } from '@/components/ClientYearContext'
+import MemoryList from '@/components/MemoryList'
 import { useTodo } from '@/components/useTodo'
 import { clientQuestions, questionsHref, waitingByYear, type Question } from '@/lib/chat'
 import { postedTrialBalance } from '@/lib/api'
@@ -17,7 +18,8 @@ import { sectionHref } from '@/lib/years'
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
 // A client's details, and how the year stands: whether it is open, what needs review or is unpaid, how the bank
-// agrees with the statements, and whether the trial balance balances.
+// agrees with the statements, and whether the trial balance balances. Below, folded, the client's details and its
+// coding memory.
 export default function OverviewSection() {
   const { client, year, years, ledger, reload } = useClientYear()
   const [summary, setSummary] = useState<YearSummary | null>(null)
@@ -150,6 +152,7 @@ export default function OverviewSection() {
           ))}
         </dl>
       </details>
+      <MemoryList />
       {editing && <ClientDialog client={client} onCancel={() => setEditing(false)} onSave={saveDetails} />}
     </>
   )

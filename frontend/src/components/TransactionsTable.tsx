@@ -8,6 +8,7 @@ import FilterBar from '@/components/FilterBar'
 import { MARKS } from '@/components/IssueList'
 import RowPanel from '@/components/RowPanel'
 import { useAccountChoices } from '@/components/useAccountChoices'
+import type { RememberPromptFor } from '@/components/useRowDialogs'
 import { type Ledger, type RowChange, type SavedRow } from '@/lib/clients'
 import { DOCUMENT_TYPES, transactionCount } from '@/lib/clientRules'
 import { filtersSet, issueFixes, keepSelected, matchesFilters, NO_FILTERS, pageOf, pageReaching, ROWS_PER_PAGE, rowHeadline, signedAmount, tableDate, type RowFilters } from '@/lib/ledger'
@@ -26,8 +27,8 @@ function checkOf(issues: Issue[], left: boolean) {
 
 // The client's saved rows: what needs review and why, statuses with Link, Unlink and Include, Edit, Add line,
 // Remove and Revert, and totals. When readOnly (a closed year or an archived client) no control changes a row; Show
-// both and the filters still work.
-export default function TransactionsTable({ ledger, readOnly, onChange, onEdit, onAdd, onRemove, show, saving }: {
+// both and the filters still work. The prompt to remember a line's coding shows in its panel.
+export default function TransactionsTable({ ledger, readOnly, onChange, onEdit, onAdd, onRemove, onForget, prompt, show, saving }: {
   ledger: Ledger
   show?: number[]                               // rows to open on, side by side (a link from the problems list)
   saving?: Set<number>                          // rows whose change is being saved: dimmed until it is
@@ -36,6 +37,8 @@ export default function TransactionsTable({ ledger, readOnly, onChange, onEdit, 
   onEdit?: (row: SavedRow) => void
   onAdd?: (lineOf: SavedRow | null) => void     // a new transaction, or a line of the row's document
   onRemove?: (row: SavedRow) => void
+  onForget?: (memoryId: number) => void         // forget the client's memory that coded a line
+  prompt?: RememberPromptFor | null             // Always / Just this once, for the line a person just coded
 }) {
   const { client, year } = useClientYear()
   const rows = ledger.transactions
@@ -266,7 +269,8 @@ export default function TransactionsTable({ ledger, readOnly, onChange, onEdit, 
                     rows={rows} uploads={ledger.uploads}
                     decisions={open.decision_ids?.length ? agentDecisions(open.decision_ids, decisions) : []}
                     held={held.has(open.id)} whyLeftOut={whyLeftOut(open)} readOnly={readOnly} accounts={accounts}
-                    onChange={onChange} onEdit={onEdit} onAdd={onAdd} onRemove={onRemove}
+                    prompt={prompt?.rowId === open.id ? prompt.show() : null}
+                    onChange={onChange} onEdit={onEdit} onAdd={onAdd} onRemove={onRemove} onForget={onForget}
                     onShowTogether={showTogether} onClose={() => setSelected(null)} />
         )}
         </div>

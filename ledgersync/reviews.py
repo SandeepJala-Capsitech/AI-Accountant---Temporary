@@ -116,6 +116,10 @@ def trigger_summary(changes: list[Change]) -> str:
         phrases.append("the year was reopened")
     if found := count(("decision",)):
         phrases.append(f"{_plural(len(found), 'decision was', 'decisions were')} made")
+    if found := count(("memory_made",)):
+        phrases.append(f"{_plural(len(found), 'memory was', 'memories were')} made")
+    if found := count(("memory_forgotten",)):
+        phrases.append(f"{_plural(len(found), 'memory was', 'memories were')} forgotten")
     return "after " + " and ".join(phrases) if phrases else "after a change"
 
 

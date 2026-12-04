@@ -83,6 +83,7 @@ export interface Transaction {
   total_accepted?: string | null     // the difference from its document's total a person said to leave as it is
   superseded_by?: string | null      // the decision that replaced it with other rows
   decision_ids?: string[]            // the decisions that changed it
+  remembered_by?: number | null      // set by the API: the client's memory that coded it (Forget this)
 }
 
 export interface AnalyzeResult {

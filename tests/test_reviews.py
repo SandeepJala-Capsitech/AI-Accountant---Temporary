@@ -12,7 +12,7 @@ from ledgersync.agent.chat import Chat
 from ledgersync.agent.tools import _to_look_at
 from ledgersync.blobs import GridFSBlobStore
 from ledgersync.config import Settings
-from ledgersync.models import ChangeDraft
+from ledgersync.models import Change, ChangeDraft
 from ledgersync.records import AgentRecords
 from test_agent import YEAR, keep_the_receipt, scripted, STAPLES
 
@@ -97,6 +97,17 @@ def test_triggers_ignores_the_agent_chat_reads_closing_and_description_only_edit
         assert not t(kind="client_changed", after={field: "x"})
     for field in ("vat_registered", "business_type", "first_year_end", "bank_accounts"):
         assert t(kind="client_changed", after={field: "x"})
+
+
+def test_a_run_after_memories_were_made_or_forgotten_says_so():
+    """The AI review page names what a run came after; a memory made or forgotten recodes lines, so it says which."""
+    def change(n: int, kind: str):
+        return Change(**draft(1, kind=kind, summary="Remembered: TROOLI → Telephone and Internet").model_dump(),
+                      id=f"c{n}", seq=n, created_at="2026-12-02T10:00:00+00:00")
+
+    assert reviews.trigger_summary([change(1, "memory_made")]) == "after 1 memory was made"
+    assert reviews.trigger_summary([change(1, "memory_made"), change(2, "memory_made"), change(3, "memory_forgotten")]) \
+        == "after 2 memories were made and 1 memory was forgotten"
 
 
 def test_a_batch_of_uploads_causes_one_run_after_the_last_is_read(make, staples):

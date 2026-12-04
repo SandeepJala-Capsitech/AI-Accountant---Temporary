@@ -46,7 +46,7 @@ export default function AiReviewSection() {
   const [asked, setAsked] = useState<{ newest: string | null } | null>(null)
   const [viewing, setViewing] = useState<string | null>(null)   // the card whose document is open beside the list
   const [levels, setLevels] = useState<Levels | null | undefined>(undefined)   // undefined: not loaded yet
-  const { edit, add, dialogs } = useRowDialogs()
+  const { edit, add, remember, prompt, dialogs } = useRowDialogs()
   const answerer = clientAnswerer(client.id)
   const readOnly = client.archived || year.closed
   // The accounts a card's row can be coded to, read once for the whole queue.
@@ -211,11 +211,14 @@ export default function AiReviewSection() {
   }
 
   // A fix made on a card, as on the Transactions page: the year is shown as the API answers, and the suggestions
-  // are read again, since a row that has changed can leave one behind.
+  // are read again, since a row that has changed can leave one behind. A bank or card line coded to the account its
+  // card asked for then asks, above the list, whether to remember it: its card has left the list.
   const changeARow = async (rowId: number, made: RowChange) => {
     setError('')
     try {
-      show(await changeRow(client.id, rowId, made))
+      const next = await changeRow(client.id, rowId, made)
+      show(next)
+      remember(next, rowId, made)
       await load()
     } catch (e) {
       setError(message(e))
@@ -248,6 +251,7 @@ export default function AiReviewSection() {
         </div>
       )}
       {answers.map(a => <p key={a.id} className="muted small todo-done">{a.text} {a.effect}</p>)}
+      {prompt?.show(true)}
       {!runs && !error && !todo.error && <p className="muted">Loading the reviews…</p>}
       {runs && (
         <>

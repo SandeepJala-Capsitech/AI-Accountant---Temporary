@@ -1,6 +1,6 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Issue } from '@/lib/api'
 import { changedFields, type Decision } from '@/lib/chat'
 import { useClientYear } from '@/components/ClientYearContext'
@@ -95,10 +95,11 @@ function StatusLine({ status, row, readOnly, onChange }: {
 }
 
 // Everything about one row, beside the table: what is wrong with it and its fixes, its status and choices, its
-// figures, who changed it, its document, and Edit, Add line, Revert and Remove. A closed year or an archived client
-// shows it with no control that changes anything.
+// figures, who changed it, its document, and Edit, Add line, Revert and Remove. Once a person codes it, under its head,
+// whether to remember that (prompt). A closed year or an archived client shows it with no control that changes
+// anything.
 export default function RowPanel({ row, issues, documentProblems, rows, uploads, decisions, held, whyLeftOut, readOnly,
-                                   accounts, onChange, onEdit, onAdd, onRemove, onShowTogether, onClose }: {
+                                   accounts, prompt, onChange, onEdit, onAdd, onRemove, onForget, onShowTogether, onClose }: {
   row: SavedRow
   issues: Issue[]                               // the row's own, a possible duplicate among them
   documentProblems: DocumentProblem<SavedRow>[] // problems with the whole document the row is a line of
@@ -109,10 +110,12 @@ export default function RowPanel({ row, issues, documentProblems, rows, uploads,
   whyLeftOut: string | null
   readOnly: boolean
   accounts: AccountChoice[]
+  prompt?: ReactNode                            // Always / Just this once, after a person coded the line
   onChange: (rowId: number, change: RowChange) => void
   onEdit?: (row: SavedRow) => void
   onAdd?: (lineOf: SavedRow | null) => void
   onRemove?: (row: SavedRow) => void
+  onForget?: (memoryId: number) => void         // forget the client's memory that coded a line
   onShowTogether: (ids: number[]) => void
   onClose: () => void
 }) {
@@ -154,6 +157,8 @@ export default function RowPanel({ row, issues, documentProblems, rows, uploads,
         </div>
       )}
 
+      {prompt}
+
       {/* A row out of the books needs nothing: what was wrong with it stays readable, muted, with no fix. */}
       <div className={left ? 'issues-muted' : undefined}>
       <IssueList issues={issues.filter(i => i.code !== 'booked_without_document')}
@@ -162,6 +167,8 @@ export default function RowPanel({ row, issues, documentProblems, rows, uploads,
                  onAccept={readOnly || left ? undefined : code => onChange(row.id, acceptChange(row, code))}
                  fixesOf={readOnly || left ? undefined : issue => issueFixes(row, issue, claimLineOf(row, rows))}
                  onFix={change => onChange(row.id, change)} onEdit={onEdit ? () => onEdit(row) : undefined}
+                 onForget={readOnly || left || !onForget || row.remembered_by == null ? undefined
+                   : () => onForget(row.remembered_by!)}
                  accounts={accounts} documentsHref={sectionHref(client.id, year.start, 'documents')}
                  askHref={readOnly || left ? undefined : askHref(row)} />
       </div>

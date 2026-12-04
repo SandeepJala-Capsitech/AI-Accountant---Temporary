@@ -267,6 +267,10 @@ test('issues are named, and the review summary counts each kind once per row', (
                    ["Total doesn't add up.", 'Which amount?'])
   for (const code of ['vat_worked_out', 'not_vat_invoice', 'date_conflict', 'file_date', 'date_from_claim',
                       'date_from_bank', 'booked_twice', 'amount_conflict', 'claimed_less', 'no_payroll', 'wages_from_bank', 'payroll_owed_to', 'vat_not_booked', 'needs_document', 'total_worked_out', 'cis_deducted', 'payout_report', 'personal', 'subtotal_only']) assert.notEqual(issueTitle(code), 'Check this', code)
+  // A line a memory coded, one coded by the account number it names, and an HMRC payment whose tax was settled
+  // (recoded, or kept as the model read it).
+  assert.deepEqual(['remembered', 'named_account', 'hmrc_account'].map(issueTitle),
+                   ['Coded from memory', 'Its account number', "HMRC payment's tax"])
   assert.deepEqual(reviewSummary([[missing, missing], [missing], [note], []]), [
     { code: 'total_mismatch', title: "Total doesn't add up", severity: 'warning', rows: 2 },
   ])

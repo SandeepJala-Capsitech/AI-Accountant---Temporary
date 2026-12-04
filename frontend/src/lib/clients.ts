@@ -198,9 +198,55 @@ export interface AccountChoice {
   vat: string
 }
 
+// The client's coding memory (design of 2026-12-02): a rule a person asked for, "lines from this payee, or mentioning
+// these words, go to this account", which codes every matching bank or card line of the client's open years.
+export type MemoryHow = 'correction' | 'question' | 'chat' | 'by_hand' | 'imported'
+
+// What a person asks the client to remember. The server names who made it.
+export interface MemoryDraft {
+  payee: string              // as written on the row; '' for a rule on words alone
+  words: string[]            // each the start of a word in the line's description; lower case
+  direction: 'in' | 'out' | null   // null: a line either way (a payee's refunds are coded where its charges go)
+  account_code: string
+  how: MemoryHow
+  from_row?: number | null   // the row it was made from
+  replaces?: number | null   // the memory this one takes the place of: that one is forgotten
+}
+
+export interface Memory extends MemoryDraft {
+  id: number
+  payee: string              // normalised: "trooli"
+  made_by: string            // "user": one shared sign-in names no person
+  made_at: string            // ISO
+  forgotten_at: string | null   // set once forgotten: kept, but no longer applied
+}
+
+// A memory as the client's memory list shows it, counted over one year's rows.
+export interface MemoryView extends Memory {
+  description: string        // what it matches: "TROOLI", "D SMALLMAN mentioning roof", "lines mentioning longcroft"
+  account_name: string
+  lines: number              // the year's lines it codes
+  overlaps: number[]         // the other memories in use that match a line it codes
+  overridden: number         // the year's lines it matches that a person coded to another account
+}
+
+// What "Always" would do after a person codes a bank or card line to an account.
+export interface RememberOffer {
+  payee: string              // as written on the row; '' when it names none
+  account_code: string
+  account_name: string
+  words_choices: string[][]  // words that tell the payee's lines apart, for a narrower rule; [] when they read alike
+  lines: number              // the client's other open-year lines it would recode
+  overlaps: MemoryView[]     // the memories whose lines it would take; each one's lines is its own total
+  refused: string | null     // why no payee rule can be made (no payee, a shop that sells everything): words only
+  current: MemoryView | null // the memory that codes the row now, or would but for the person
+}
+
 const send = (method: string, body: unknown): RequestInit => ({
   method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
 })
+// Calls that change the coding memory say they come from these pages.
+const WRITE = { 'X-LedgerSync': '1' }
 
 export const listClients = (archived = false) => request<ClientSummary[]>(`/api/clients?archived=${archived}`)
 export const addClient = (fields: ClientFields) => request<Client>('/api/clients', send('POST', fields))
@@ -253,3 +299,16 @@ export const listChart = () => request<AccountChoice[]>('/api/accounts')
 
 // The files the API is reading for the client now, after a refresh as well: the page lists them until each is saved.
 export const getReading = (clientId: number) => request<ReadingFile[]>(`/api/clients/${clientId}/reading`)
+
+// What Always would do for a bank or card line a person coded to the account, narrowed by words. 422 for an account
+// no memory can keep (a bank or card, Suspense) or a row that isn't a bank or card line.
+export const rememberOffer = (id: number, rowId: number, accountCode: string, words: string[] = []) =>
+  request<RememberOffer>(`/api/clients/${id}/rows/${rowId}/remember?${
+    new URLSearchParams([['account_code', accountCode], ...words.map(w => ['words', w])])}`)
+// The client's memories, counted over the year's rows: those in use first, then those forgotten.
+export const listMemories = (id: number, start: string) => request<MemoryView[]>(`${inYear(id, start)}/memories`)
+export const makeMemory = (id: number, draft: MemoryDraft) =>
+  request<Memory>(`/api/clients/${id}/memories`,
+                  { method: 'POST', headers: { 'Content-Type': 'application/json', ...WRITE }, body: JSON.stringify(draft) })
+export const forgetMemory = (id: number, memoryId: number) =>
+  request<Memory>(`/api/clients/${id}/memories/${memoryId}`, { method: 'DELETE', headers: WRITE })

@@ -11,8 +11,9 @@ export const MARKS = { error: '✖', warning: '⚠', info: 'ℹ' } as const
 // What is wrong with a row, in words, under its description: errors first, then warnings, then notes. Each warning
 // or error carries its own way out: the fix where there is one (a change made at once, the accounts to choose from,
 // Edit, or Documents for a missing file), Show both and Not the same for two records that may be one, It's fine for
-// a matter of judgement, and Ask the AI, which opens a chat on the issue.
-export default function IssueList({ issues, onShowBoth, onNotSame, onAccept, fixesOf, onFix, onEdit, onAddLine, accounts, documentsHref, askHref }: {
+// a matter of judgement, and Ask the AI, which opens a chat on the issue. The note on a line the client's memory
+// coded offers Forget this.
+export default function IssueList({ issues, onShowBoth, onNotSame, onAccept, fixesOf, onFix, onEdit, onAddLine, onForget, accounts, documentsHref, askHref }: {
   issues: Issue[]
   onShowBoth?: (related: number[]) => void   // each issue shows the rows it is about
   onNotSame?: (related: number[]) => void
@@ -21,6 +22,7 @@ export default function IssueList({ issues, onShowBoth, onNotSame, onAccept, fix
   onFix?: (change: RowChange) => void
   onEdit?: () => void
   onAddLine?: () => void                     // a document's problem: add the line its total is short of
+  onForget?: () => void                      // forget the memory that coded the row (its remembered note)
   accounts?: AccountChoice[]                 // the accounts a row of the client can be coded to
   documentsHref?: string
   askHref?: (issue: Issue) => string         // the chat, asked about the issue
@@ -61,6 +63,9 @@ export default function IssueList({ issues, onShowBoth, onNotSame, onAccept, fix
                 <Link key={j} className="link-btn" href={documentsHref}>{fix.label}</Link>
               ) : null
             ))}
+            {onForget && issue.code === 'remembered' && (
+              <button type="button" className="link-btn" onClick={onForget}>Forget this</button>
+            )}
             {onAccept && issue.severity === 'warning' && canBeAccepted(issue.code) && (
               <button type="button" className="link-btn" onClick={() => onAccept(issue.code)}>{acceptLabel(issue.code)}</button>
             )}

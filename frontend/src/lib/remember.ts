@@ -1,0 +1,89 @@
+// The client's coding memory, in words (design of 2026-12-02): the prompt after a person codes a bank or card line
+// ("Always code TROOLI LTD lines to Telephone and Internet for Avanti?"), the memory it makes, and the memory list.
+// Pure functions, kept apart from the network so node --test can run them (remember.test.ts).
+import type { Transaction } from './api'
+import type { MemoryDraft, MemoryView, RememberOffer, RowChange } from './clients'
+import { longDate } from './ledger.ts'
+
+const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
+
+// The lines a rule codes: a payee's ("TROOLI LTD lines"), narrowed by words ("D SMALLMAN lines mentioning roof"), or
+// any line mentioning the words, for a line that names no payee.
+const linesOf = (payee: string, words: string[]) => {
+  const mentioning = words.length ? ` mentioning ${words.join(' and ')}` : ''
+  return payee ? `${payee} lines${mentioning}` : `lines${mentioning}`
+}
+
+// The question Always answers: "Always code TROOLI LTD lines to Telephone and Internet for Avanti?". words: those
+// chosen to narrow the rule.
+export const promptText = (offer: RememberOffer, client: string, words: string[] = []) =>
+  `Always code ${linesOf(offer.payee, words)} to ${offer.account_name} for ${client}?`
+
+// How many other lines Always would recode, after "this line": nothing when there are none.
+export const linesText = (n: number) => (n > 0 ? `and ${plural(n, 'other line', 'other lines')}` : '')
+
+// A line a memory codes, which a person coded to another account: change the memory, or keep the line apart from it.
+export const contradictionText = (current: MemoryView, account: string) =>
+  `This line is coded from memory (${current.description} → ${current.account_name}). ` +
+  `Update the memory to ${account}, or just this line?`
+
+// What Always did, said in its place once the memory is kept.
+export const rememberedText = (offer: RememberOffer, words: string[] = []) =>
+  `Remembered: ${linesOf(offer.payee, words)} go to ${offer.account_name}.`
+
+// What Update the memory did.
+export const updatedText = (current: MemoryView, account: string) =>
+  `Memory updated: ${current.description} → ${account}.`
+
+// Another memory whose lines Always would take (the most specific memory wins). Its count is its own total, not what
+// the new memory would take, so none is given.
+export const overlapText = (other: MemoryView) => `Also matched by: ${other.description} → ${other.account_name}`
+
+// The memory Always makes: the row's payee as written (the server normalises it), the words chosen, in either
+// direction, since a payee's refunds are coded where its charges go.
+export const draftFrom = (offer: RememberOffer, rowId: number, how: 'correction' | 'question', words: string[]): MemoryDraft =>
+  ({ payee: offer.payee, words, direction: null, account_code: offer.account_code, how, from_row: rowId })
+
+// Update the memory: it matches what it did, codes to the account the person chose, and takes the old one's place.
+export const updateDraft = (current: MemoryView, offer: RememberOffer, rowId: number,
+                            how: 'correction' | 'question'): MemoryDraft =>
+  ({ payee: current.payee, words: [...current.words], direction: current.direction, account_code: offer.account_code,
+     how, from_row: rowId, replaces: current.id })
+
+// The account a person's change codes a bank or card line to, which the page then offers to remember; null for any
+// other change, or another kind of row.
+export const accountToRemember = (row: Pick<Transaction, 'document_type'> | undefined, change: RowChange): string | null =>
+  row?.document_type === 'statement' && change.account_code ? change.account_code : null
+
+// The memory list's heading: the memories in use, and the lines of the year they code.
+export function memoryHeading(memories: MemoryView[]): string {
+  const used = memories.filter(m => !m.forgotten_at)
+  if (!used.length) return 'Coding memory: no memories'
+  const lines = used.reduce((sum, m) => sum + m.lines, 0)
+  return `Coding memory: ${plural(used.length, 'memory', 'memories')}, coding ${plural(lines, 'line', 'lines')} this year`
+}
+
+// A person who codes its lines otherwise this often is telling the memory it is wrong (MemoryView.overridden).
+const OFTEN = 2
+
+// What the list says beside a memory: forgotten, often overridden, or matching lines another memory codes too.
+export function memoryMarks(m: MemoryView, all: MemoryView[]): string[] {
+  if (m.forgotten_at) return [`Forgotten on ${longDate(m.forgotten_at.slice(0, 10))}`]
+  const others = m.overlaps.flatMap(id => all.filter(o => o.id === id).map(o => o.description))
+  return [...(m.overridden >= OFTEN ? ['Often overridden'] : []),
+          ...(others.length ? [`Overlaps with ${others.join(', ')}`] : [])]
+}
+
+const HOW: Record<MemoryView['how'], string> = {
+  correction: 'correcting a line', question: 'answering a question', chat: 'in the chat', by_hand: 'by hand',
+  imported: 'imported',
+}
+
+// Who made a memory, how and when: "You, correcting a line, 12 Nov 2026". One shared sign-in names no one, so the
+// server's "user" is the person reading.
+export const madeText = (m: MemoryView) =>
+  `${m.made_by === 'user' ? 'You' : m.made_by}, ${HOW[m.how] ?? m.how}, ${longDate(m.made_at.slice(0, 10))}`
+
+// Forget asks first: the memory's lines go back to the model's coding.
+export const forgetQuestion = (m?: MemoryView) =>
+  `${m ? `Forget ${m.description} → ${m.account_name}?` : 'Forget this memory?'} The lines it codes go back to how they were read.`

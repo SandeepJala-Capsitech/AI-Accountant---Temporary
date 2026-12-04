@@ -1,0 +1,118 @@
+// Run with: npm test (Node's own test runner; Node strips the TypeScript types itself).
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import type { MemoryView, RememberOffer } from './clients.ts'
+import {
+  accountToRemember, contradictionText, draftFrom, forgetQuestion, linesText, madeText, memoryHeading, memoryMarks,
+  overlapText, promptText, rememberedText, updateDraft, updatedText,
+} from './remember.ts'
+
+const offer = (change: Partial<RememberOffer> = {}): RememberOffer => ({
+  payee: 'TROOLI LTD', account_code: '7502', account_name: 'Telephone and Internet', words_choices: [], lines: 4,
+  overlaps: [], refused: null, current: null, ...change,
+})
+
+const view = (change: Partial<MemoryView> = {}): MemoryView => ({
+  id: 3, payee: 'trooli', words: [], direction: null, account_code: '7502', made_by: 'user', how: 'correction',
+  from_row: 12, replaces: null, made_at: '2026-11-12T10:30:00+00:00', forgotten_at: null,
+  description: 'TROOLI LTD', account_name: 'Telephone and Internet', lines: 5, overlaps: [], overridden: 0, ...change,
+})
+
+test('the prompt asks to always code the payee’s lines to the account, for the client', () => {
+  assert.equal(promptText(offer(), 'Avanti'), 'Always code TROOLI LTD lines to Telephone and Internet for Avanti?')
+})
+
+test('a narrower rule names the words its lines mention, joined with "and"', () => {
+  const smallman = offer({ payee: 'D SMALLMAN', account_name: "Director's Loan Account" })
+  assert.equal(promptText(smallman, 'Beatty Road', ['roof']),
+               "Always code D SMALLMAN lines mentioning roof to Director's Loan Account for Beatty Road?")
+  assert.equal(promptText(smallman, 'Beatty Road', ['flat', 'roof']),
+               "Always code D SMALLMAN lines mentioning flat and roof to Director's Loan Account for Beatty Road?")
+})
+
+test('a rule on words alone, for a line that names no payee, asks about the lines that mention them', () => {
+  assert.equal(promptText(offer({ payee: '', account_name: 'Inter-company Loans' }), '2102 Ltd', ['longcroft']),
+               'Always code lines mentioning longcroft to Inter-company Loans for 2102 Ltd?')
+})
+
+test('what Always and Update the memory did, said once they are done', () => {
+  assert.equal(rememberedText(offer()), 'Remembered: TROOLI LTD lines go to Telephone and Internet.')
+  assert.equal(rememberedText(offer({ payee: '', account_name: 'Inter-company Loans' }), ['longcroft']),
+               'Remembered: lines mentioning longcroft go to Inter-company Loans.')
+  assert.equal(updatedText(view(), 'Office Stationery'), 'Memory updated: TROOLI LTD → Office Stationery.')
+})
+
+test('the other lines it would change: none says nothing, one is singular', () => {
+  assert.equal(linesText(0), '')
+  assert.equal(linesText(1), 'and 1 other line')
+  assert.equal(linesText(11), 'and 11 other lines')
+})
+
+test('a line a memory codes, coded to another account, asks whether to update the memory or just the line', () => {
+  assert.equal(contradictionText(view(), 'Office Stationery'),
+               'This line is coded from memory (TROOLI LTD → Telephone and Internet). Update the memory to Office ' +
+               'Stationery, or just this line?')
+})
+
+test('the memory made from an offer: its payee as written, the words chosen, either direction, no maker', () => {
+  const draft = draftFrom(offer(), 12, 'correction', [])
+  assert.deepEqual(draft, { payee: 'TROOLI LTD', words: [], direction: null, account_code: '7502', how: 'correction',
+                            from_row: 12 })
+  assert.ok(!('made_by' in draft))   // the server names who made it
+  assert.deepEqual(draftFrom(offer({ payee: 'D SMALLMAN' }), 7, 'question', ['roof']),
+                   { payee: 'D SMALLMAN', words: ['roof'], direction: null, account_code: '7502', how: 'question',
+                     from_row: 7 })
+  assert.equal(draftFrom(offer({ payee: '' }), 7, 'correction', ['longcroft']).payee, '')
+})
+
+test('updating a memory keeps what it matches, takes the new account, and replaces it', () => {
+  const current = view({ id: 3, payee: 'm meloni', words: ['pay'], direction: 'out' })
+  assert.deepEqual(updateDraft(current, offer({ account_code: '2250', account_name: "Director's Loan Account" }), 12, 'correction'),
+                   { payee: 'm meloni', words: ['pay'], direction: 'out', account_code: '2250', how: 'correction',
+                     from_row: 12, replaces: 3 })
+})
+
+test('only a person’s change of a bank or card line’s account is offered to be remembered', () => {
+  const statement = { document_type: 'statement' }
+  assert.equal(accountToRemember(statement, { account_code: '7502' }), '7502')
+  assert.equal(accountToRemember({ document_type: 'receipt' }, { account_code: '7502' }), null)
+  assert.equal(accountToRemember(statement, { description: 'Broadband' }), null)
+  assert.equal(accountToRemember(statement, { account_code: '' }), null)
+  assert.equal(accountToRemember(undefined, { account_code: '7502' }), null)
+})
+
+test('the memory list’s heading counts the memories in use and the lines they code this year', () => {
+  const forgotten = view({ id: 1, lines: 0, forgotten_at: '2026-11-30T09:00:00+00:00' })
+  assert.equal(memoryHeading([view({ lines: 5 }), view({ id: 4, lines: 2 }), forgotten]),
+               'Coding memory: 2 memories, coding 7 lines this year')
+  assert.equal(memoryHeading([view({ lines: 1 })]), 'Coding memory: 1 memory, coding 1 line this year')
+  assert.equal(memoryHeading([]), 'Coding memory: no memories')
+  assert.equal(memoryHeading([forgotten]), 'Coding memory: no memories')
+})
+
+test('another memory whose lines Always would take is named, without a count', () => {
+  assert.equal(overlapText(view({ description: 'lines mentioning longcroft', account_name: 'Inter-company Loans', lines: 9 })),
+               'Also matched by: lines mentioning longcroft → Inter-company Loans')
+})
+
+test('the list marks a memory forgotten, one people keep overriding, and one that overlaps another', () => {
+  const roof = view({ id: 4, description: 'D SMALLMAN mentioning roof' })
+  const all = [view(), roof]
+  assert.deepEqual(memoryMarks(view(), all), [])
+  assert.deepEqual(memoryMarks(view({ forgotten_at: '2026-12-03T09:00:00+00:00' }), all), ['Forgotten on 3 Dec 2026'])
+  assert.deepEqual(memoryMarks(view({ overridden: 1 }), all), [])
+  assert.deepEqual(memoryMarks(view({ overridden: 2 }), all), ['Often overridden'])
+  assert.deepEqual(memoryMarks(view({ overlaps: [4, 99] }), all), ['Overlaps with D SMALLMAN mentioning roof'])
+})
+
+test('who made a memory, how and when', () => {
+  assert.equal(madeText(view()), 'You, correcting a line, 12 Nov 2026')
+  assert.equal(madeText(view({ how: 'question' })), 'You, answering a question, 12 Nov 2026')
+  assert.equal(madeText(view({ how: 'chat' })), 'You, in the chat, 12 Nov 2026')
+})
+
+test('forgetting asks first, naming the memory when it is known', () => {
+  assert.equal(forgetQuestion(view()),
+               'Forget TROOLI LTD → Telephone and Internet? The lines it codes go back to how they were read.')
+  assert.equal(forgetQuestion(), 'Forget this memory? The lines it codes go back to how they were read.')
+})

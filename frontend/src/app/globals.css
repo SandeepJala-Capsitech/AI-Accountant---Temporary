@@ -651,13 +651,22 @@ textarea.input.composer-text { min-height: 36px; max-height: 200px; padding: 8px
 .status-tile-warn { border-left: 3px solid var(--warn); }
 .status-tile-warn .status-value { color: var(--warn); }
 .status-link { font-size: 12.5px; }
-.client-details > summary { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; cursor: pointer; list-style: none; }
-.client-details > summary::-webkit-details-marker { display: none; }
-.client-details > summary::before { content: '▸'; color: var(--muted); font-size: 12px; }
-.client-details[open] > summary::before { content: '▾'; }
-.client-details > summary h2 { margin: 0; font-size: 16px; }
+.client-details > summary, .memory-list > summary { display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; cursor: pointer; list-style: none; }
+.client-details > summary::-webkit-details-marker, .memory-list > summary::-webkit-details-marker { display: none; }
+.client-details > summary::before, .memory-list > summary::before { content: '▸'; color: var(--muted); font-size: 12px; }
+.client-details[open] > summary::before, .memory-list[open] > summary::before { content: '▾'; }
+.client-details > summary h2, .memory-list > summary h2 { margin: 0; font-size: 16px; }
 .client-details > summary .btn { margin-left: auto; }
-.client-details[open] > summary { margin-bottom: 14px; }
+.client-details[open] > summary, .memory-list[open] > summary { margin-bottom: 14px; }
+/* The client's coding memory: forgotten ones stay listed, muted. */
+.memory-list .badge { margin-top: 4px; }
+.memory-forgotten td { color: var(--muted); }
+/* Always / Just this once, after a person codes a bank or card line: under the row in its panel, or above the AI
+   review's list once the line's card has left it. */
+.remember-prompt { padding: 8px 12px; border-radius: var(--radius); background: var(--accent-tint); color: var(--on-tint); font-size: 13px; }
+.remember-prompt .muted { color: inherit; opacity: 0.8; }
+.remember-prompt .btn-small { margin-left: 0; }
+.section > .remember-prompt { margin-top: 12px; }
 .status-clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
 
 /* Transactions: one line a row (two with the line under its description), and the row open in a panel beside it. */
