@@ -93,7 +93,15 @@ out of both. Lines the accountant left in Suspense are not scored.
 - Green Courier was first run to completion on 2 Dec 2026: 7,803 bank lines. The review stage didn't run, because the
   model provider's credits ran out. W16 and W17 were found on it, then W18 and W19. Its figures after W16 and W17:
   coded as the accountant did 81.9% of its 7,803 lines (83.1% same or same group); Suspense 385 lines, £93,601
-  (before them: 77.1%, 580 lines, £1.53m). After W18 and W19: _to be filled in_.
+  (before them: 77.1%, 580 lines, £1.53m). After W18 and W19: 82.6% (83.8% same or same group); Suspense 373 lines,
+  £199,252, of which £122,572.77 is its 16 HMRC payments that name no tax, now asked about rather than guessed. App
+  profit £723,280 against the accountant's £572,853 from the same lines: mostly 123 drivers' payments booked as Net
+  Wages where the accountant used subcontractors (£76,841), premium-finance payments as Loans, and costs left unclear
+  and asked about.
+- W19 also holds 12 HMRC payments elsewhere that name no tax (3AM-AN 2, Avanti 9, 2102 Commodities' £400 "To Tax"),
+  every one of which had been booked to a tax the accountant didn't use; their figures above are otherwise unchanged.
+  Every company's books were worked out again from its run's own data with the final code (no model calls): nothing
+  else changed.
 - Tests (after W19): 2,232 pass and 6 are skipped, with `test_agent_eval` left out (the `llm` tests that call the
   model are opt-in); three `test_agent_eval` run-case tests fail the same way on the commit before these changes.
   `npm test` (240) and `tsc` passed when last run; W16 to W19 change no front-end code.
