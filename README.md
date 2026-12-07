@@ -138,6 +138,20 @@ points out a director's loan the director owes the company (s455).
   can't be reclaimed), and an amount it doesn't print is flagged "Total not printed". A receipt read at its total
   before VAT, whose card payment is exactly that plus 20% or 5%, documents the payment: the bank line books it, with no
   VAT, and the receipt asks for a complete copy. A receipt never replaces a bank line of another amount.
+- **Coding memory.** A person can tell the books how a client's payee is always coded, and the books keep it as a
+  memory of that client: a payee and/or words, a direction (money in or out) and an account. A memory is made only on
+  a person's word: "Always" after changing a line's account or answering a question, "Add a memory" or "Change" on the
+  client's memory list on the Overview, or the chat's `remember_coding` when the person says "always" or "from now
+  on". The AI review never makes one. A payee memory matches a line whose payee is the same whole name (spacing and
+  Ltd, Limited and UK are ignored); a line with no payee matches only when the payee's words appear in order in its
+  wording. Words narrow a rule and match from the start of a word ("longcroft" matches "Longcroft1301"); the most
+  specific memory wins (payee and words, then words, then payee), then the newest. A memory made from a line takes
+  that line's direction. It is refused for the client's own banks and cards, Suspense, owner accounts the business
+  type can't use, and a payee paid for many things (Amazon, Tesco and the like, HMRC) unless it has words. Memories
+  code the lines on every recalculation, after a person's own choice and after the transfers both statements show,
+  and before the other rules (HMRC, shares, VAT, unmatched transfers) and the model, in open years only. Nothing is
+  written to the row, so forgetting a memory puts its lines back. A remembered line says "Coded as you said on
+  {date}: {payee} to {account}" and offers "Forget this".
 - **Insurance.** The gap between a premium and its total is Insurance Premium Tax, not VAT, and isn't flagged.
 
 ### MongoDB only

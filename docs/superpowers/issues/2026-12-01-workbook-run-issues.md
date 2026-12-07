@@ -102,9 +102,9 @@ out of both. Lines the accountant left in Suspense are not scored.
   every one of which had been booked to a tax the accountant didn't use; their figures above are otherwise unchanged.
   Every company's books were worked out again from its run's own data with the final code (no model calls): nothing
   else changed.
-- Tests (after W19): 2,232 pass and 6 are skipped, with `test_agent_eval` left out (the `llm` tests that call the
-  model are opt-in); three `test_agent_eval` run-case tests fail the same way on the commit before these changes.
-  `npm test` (240) and `tsc` passed when last run; W16 to W19 change no front-end code.
+- Tests (final, with coding memory, run with the model unreachable): 2,304 pass, 6 are skipped, 12 `llm` tests are
+  deselected (opt-in), and 3 fail: the same three `test_agent_eval` run-case tests that fail the same way, with the same
+  messages, on the commit before these changes (92c488b). `npm test` (262) and `tsc` pass.
 
 ## Still open
 
