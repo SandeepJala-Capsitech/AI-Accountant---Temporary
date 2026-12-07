@@ -193,3 +193,17 @@ def test_the_index_picks_the_memory_trying_every_memory_picks():
     assert [(index.pick(tx) or mem(0)).id for tx in lines] == picked
     assert sum(1 for k in picked if k) > 1000   # most lines are coded, by memories of every kind
     assert {memory.specificity(m) for m in memories if m.id in set(picked)} == {1, 2, 3}
+
+
+@pytest.mark.parametrize("payee, words", [("", ("a",)), ("", ("dd",)), ("", ("fp",)), ("", ("ref",)),
+                                          ("", ("dd", "ref")), ("TROOLI", ("a",)), ("AMAZON UK", ("k",))])
+def test_a_word_too_short_to_tell_lines_apart_cant_be_remembered(payee, words):
+    # Final review I3: a rule on the word "a" recoded nearly every line, both ways, in every open year.
+    with pytest.raises(InvalidInput, match="too short|4 or more"):
+        memory.check(draft(payee=payee, words=words), SETTINGS)
+
+
+def test_a_short_word_is_fine_beside_a_payee_or_a_longer_word():
+    memory.check(draft(payee="M MELONI", words=("pay",)), SETTINGS)
+    memory.check(draft(payee="", words=("dd", "rent")), SETTINGS)   # "rent" narrows it
+    memory.check(draft(payee="", words=("1301",)), SETTINGS)

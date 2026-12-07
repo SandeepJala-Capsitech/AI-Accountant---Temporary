@@ -1,10 +1,10 @@
 // Run with: npm test (Node's own test runner; Node strips the TypeScript types itself).
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import type { MemoryView, RememberOffer } from './clients.ts'
+import type { MemoryPreview, MemoryView, RememberOffer } from './clients.ts'
 import {
   accountToRemember, contradictionText, directionText, draftFrom, forgetQuestion, handDraft, askingAfter, linesText, madeText, memoryHeading, memoryMarks,
-  overlapText, promptText, rememberedText, updateDraft, updatedText,
+  overlapText, previewQuery, previewText, promptText, rememberedText, updateDraft, updatedText,
 } from './remember.ts'
 
 const offer = (change: Partial<RememberOffer> = {}): RememberOffer => ({
@@ -173,4 +173,22 @@ test('a question answered with Always or Update is not asked again for that chan
   const other = askingAfter(answered, line(1, '7504'), 1, { account_code: '7504' }, 'correction')
   assert.equal(other?.done, undefined)
   assert.equal(other?.n, 2)
+})
+
+test('a memory made by hand says what it would recode before it is saved', () => {
+  const preview = (change: Partial<MemoryPreview> = {}): MemoryPreview => ({
+    description: 'lines mentioning longcroft', account_name: 'Inter-company Loans', lines: 12, overlaps: [], ...change,
+  })
+  assert.equal(previewText(preview()), 'This will recode 12 lines of the open years to Inter-company Loans.')
+  assert.equal(previewText(preview({ lines: 1 })), 'This will recode 1 line of the open years to Inter-company Loans.')
+  assert.equal(previewText(preview({ lines: 0 })),
+               'No line of the open years changes now: lines like these will go to Inter-company Loans as they come.')
+})
+
+test('the preview is asked for with the draft: its payee, words, direction and the memory it replaces, if any', () => {
+  assert.deepEqual([...new URLSearchParams(previewQuery(handDraft('TROOLI LTD', 'broadband, fibre', '7502', 9, 'out')))],
+                   [['account_code', '7502'], ['payee', 'TROOLI LTD'], ['words', 'broadband'], ['words', 'fibre'],
+                    ['direction', 'out'], ['replaces', '9']])
+  assert.deepEqual([...new URLSearchParams(previewQuery(handDraft('', 'longcroft', '2330')))],
+                   [['account_code', '2330'], ['words', 'longcroft']])
 })

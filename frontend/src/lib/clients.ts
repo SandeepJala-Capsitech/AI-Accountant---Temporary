@@ -2,6 +2,7 @@
 // like every other call in api.ts.
 import { request, type Settlement, type Transaction, type TrialBalanceResult } from './api'
 import type { ReadingFile } from './clientRules'
+import { previewQuery } from './remember'
 
 export type BusinessType = 'limited_company' | 'sole_trader' | 'partnership' | 'llp'
 
@@ -230,6 +231,15 @@ export interface MemoryView extends Memory {
   overridden: number         // the year's lines it matches that a person coded to another account
 }
 
+// What a memory made by hand would do, before it is saved: the open years' lines it would recode, and the memories
+// in use whose lines those are now.
+export interface MemoryPreview {
+  description: string        // what it matches, as the list says it
+  account_name: string
+  lines: number
+  overlaps: MemoryView[]
+}
+
 // What "Always" would do after a person codes a bank or card line to an account.
 export interface RememberOffer {
   payee: string              // as written on the row; '' when it names none
@@ -308,6 +318,9 @@ export const rememberOffer = (id: number, rowId: number, accountCode: string, wo
     new URLSearchParams([['account_code', accountCode], ...words.map(w => ['words', w])])}`)
 // The client's memories, counted over the year's rows: those in use first, then those forgotten.
 export const listMemories = (id: number, start: string) => request<MemoryView[]>(`${inYear(id, start)}/memories`)
+// What the memory drafted on the list would do, worked out and kept nowhere: 422 for one that can't be remembered.
+export const previewMemory = (id: number, draft: MemoryDraft) =>
+  request<MemoryPreview>(`/api/clients/${id}/memories/preview?${previewQuery(draft)}`)
 export const makeMemory = (id: number, draft: MemoryDraft) =>
   request<Memory>(`/api/clients/${id}/memories`,
                   { method: 'POST', headers: { 'Content-Type': 'application/json', ...WRITE }, body: JSON.stringify(draft) })

@@ -2,7 +2,7 @@
 // ("Always code TROOLI LTD lines to Telephone and Internet for Avanti?"), the memory it makes, and the memory list.
 // Pure functions, kept apart from the network so node --test can run them (remember.test.ts).
 import type { Transaction } from './api'
-import type { MemoryDraft, MemoryView, RememberOffer, RowChange } from './clients'
+import type { MemoryDraft, MemoryPreview, MemoryView, RememberOffer, RowChange } from './clients'
 import { longDate } from './ledger.ts'
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
@@ -72,6 +72,21 @@ export const handDraft = (payee: string, words: string, account: string, replace
   how: 'by_hand',
   ...(replaces === undefined ? {} : { replaces }),
 })
+
+// What a memory made by hand would do, said before it is saved (the form's first press): the open years' lines it
+// recodes now, or, when it recodes none, that it codes such lines as they come.
+export const previewText = (p: MemoryPreview) => p.lines > 0
+  ? `This will recode ${plural(p.lines, 'line', 'lines')} of the open years to ${p.account_name}.`
+  : `No line of the open years changes now: lines like these will go to ${p.account_name} as they come.`
+
+// The preview's query: the draft as the server checks it, leaving out a payee, direction or memory replaced it hasn't.
+export const previewQuery = (d: MemoryDraft) => String(new URLSearchParams([
+  ['account_code', d.account_code],
+  ...(d.payee ? [['payee', d.payee]] : []),
+  ...d.words.map(w => ['words', w]),
+  ...(d.direction ? [['direction', d.direction]] : []),
+  ...(d.replaces != null ? [['replaces', String(d.replaces)]] : []),
+]))
 
 // The question a page is asking about a line just coded (the prompt after a change): the row as the year now has it,
 // the account chosen, how, which asking it is (n), and what was said once it was answered (done).

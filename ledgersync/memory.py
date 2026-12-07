@@ -11,6 +11,12 @@ from . import accounts, payees
 from .errors import InvalidInput
 from .models import BusinessSettings, Direction, Memory, MemoryDraft, Transaction
 
+# The shortest word a memory matches on: a word of one letter starts a word of nearly every line.
+SHORTEST_WORD = 2
+# The shortest word a rule on words alone can rest on: shorter ones ("dd", "fp", "ref") start words of lines of every
+# kind, from every payee.
+KEYWORD_LENGTH = 4
+
 
 def payee_key(text: Optional[str]) -> str:
     """A payee's name as a memory keeps it: lower case, without punctuation or the words a company's name carries
@@ -218,14 +224,22 @@ def too_wide(payee: str) -> Optional[str]:
 
 def check(draft: MemoryDraft, settings: BusinessSettings) -> None:
     """Refuse what can't be remembered, with a plain sentence: a rule with neither payee nor words (it would code
-    every line); an account that isn't in the chart; Suspense; one of the client's own banks or cards, or any bank
-    or card account; an owner's account the business type can't use; and a payee that sells everything or is paid for many different things (HMRC), unless the
-    rule has words to narrow it."""
+    every line); a word of one letter (it starts a word of nearly every line); a rule on words alone with no word of
+    KEYWORD_LENGTH or more ("dd", "fp", "ref" start words of lines of every kind, so it would recode nearly every line
+    in both directions; with a payee, "pay" is fine); an account that isn't in the chart; Suspense; one of the
+    client's own banks or cards, or any bank or card account; an owner's account the business type can't use; and a
+    payee that sells everything or is paid for many different things (HMRC), unless the rule has words to narrow
+    it."""
     for word in draft.words:
         if not re.fullmatch(r"[a-z0-9]+", word):
             raise InvalidInput(f"'{word}' can't be a word to match: each is one run of lowercase letters or digits.")
+        if len(word) < SHORTEST_WORD:
+            raise InvalidInput(f"'{word}' is too short to match on: one letter starts a word of nearly every line.")
     if not payee_key(draft.payee) and not draft.words:
         raise InvalidInput("A memory needs a payee or some words to match, or it would code every line.")
+    if not payee_key(draft.payee) and max(map(len, draft.words)) < KEYWORD_LENGTH:
+        raise InvalidInput(f"A memory with no payee needs a word of {KEYWORD_LENGTH} or more letters or digits: "
+                           f"shorter ones, like '{draft.words[0]}', start words in lines of every kind.")
     check_account(draft.account_code, settings)
     wide = too_wide(draft.payee)
     if wide and not draft.words:

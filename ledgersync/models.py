@@ -120,6 +120,15 @@ class MemoryView(Memory):
     overridden: int = 0
 
 
+class MemoryPreview(BaseModel):
+    """What a memory made by hand would do, said before it is kept: what it matches and the account's name, how many
+    of the client's open-year lines it would recode, and the memories in use whose lines those are now."""
+    description: str                               # memory.describe: "TROOLI", "lines mentioning longcroft"
+    account_name: str
+    lines: int = 0
+    overlaps: list[MemoryView] = Field(default_factory=list)
+
+
 class RememberOffer(BaseModel):
     """What the pages offer after a person codes a bank or card line: "Always code TROOLI LTD lines to Telephone and
     Internet?", with how many of the client's other open-year lines it would recode, the words that tell the payee's

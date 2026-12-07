@@ -10,7 +10,8 @@ from typing import Iterable, Optional, Sequence
 from . import books, ledger, matching, memory, payees
 from .accounts import BY_CODE
 from .errors import InvalidInput, NotFound
-from .models import BusinessSettings, ChangeDraft, Memory, MemoryDraft, MemoryView, RememberOffer, Transaction
+from .models import (BusinessSettings, ChangeDraft, Memory, MemoryDraft, MemoryPreview, MemoryView, RememberOffer,
+                     Transaction)
 from .store_mongo import MongoStore
 
 NO_PAYEE = "This line names no payee, so only words can be remembered."
@@ -82,8 +83,10 @@ def views(store: MongoStore, client_id: int, year_start: dt.date) -> list[Memory
 def _choices(row: Transaction, rows: Sequence[Transaction], payee: str, account_code: str,
              settings: BusinessSettings) -> list[list[str]]:
     """The words of the row that tell its payee's open-year lines of its own direction apart (the memory made takes
-    it; all the open-year lines of that direction, for a row with no payee): held by some of them but not all, and not the payee's own words or a statement's usual noise ("faster",
-    "payment"). At most MAX_CHOICES, those more lines hold first: each a narrower rule that still codes the row."""
+    it; all the open-year lines of that direction, for a row with no payee): held by some of them but not all, and not
+    the payee's own words or a statement's usual noise ("faster", "payment"); for a row with no payee, only words a
+    rule on words alone can rest on (memory.KEYWORD_LENGTH or more). At most MAX_CHOICES, those more lines hold first:
+    each a narrower rule that still codes the row."""
     kept = memory.Memories(settings)
     lines = [tx for tx in rows if tx.document_type == "statement" and matching.booked_line(tx) and _open(tx, kept)
              and tx.direction == row.direction]
@@ -91,7 +94,8 @@ def _choices(row: Transaction, rows: Sequence[Transaction], payee: str, account_
         plain = Memory(payee=payee, direction=row.direction, account_code=account_code, how="correction", id=_TRIED,
                        made_at=_NEWEST)
         lines = [tx for tx in lines if memory.matches(plain, tx)]
-    own = memory.choice_words(row.description) - set(payee.split()) - matching._IGNORED
+    own = {w for w in memory.choice_words(row.description) - set(payee.split()) - matching._IGNORED
+           if payee or len(w) >= memory.KEYWORD_LENGTH}
     held = Counter(w for tx in lines for w in memory.choice_words(tx.description) & own)
     ranked = sorted((w for w, n in held.items() if n < len(lines)), key=lambda w: (-held[w], w))
     return [[w] for w in ranked[:MAX_CHOICES]]
@@ -171,18 +175,38 @@ def _current(row: Transaction, rows: Sequence[Transaction], settings: BusinessSe
     return view(current, rows, settings) if current else None
 
 
+def _checked(draft: MemoryDraft, settings: BusinessSettings) -> MemoryDraft:
+    """The draft with its words as words_of has them, once checked: InvalidInput for what can't be remembered
+    (memory.check), or when the memory it replaces isn't one in use."""
+    draft = draft.model_copy(update={"words": words_of(draft.words)})
+    memory.check(draft, settings)
+    if draft.replaces is not None and all(m.id != draft.replaces for m in memory.in_force(settings.memories)):
+        raise InvalidInput("The memory this one replaces was not found, or it is forgotten already.")
+    return draft
+
+
 def make(store: MongoStore, client_id: int, draft: MemoryDraft) -> Memory:
     """Keeps the memory once it is checked, its words as words_of has them. ClientArchived for an archived client;
     InvalidInput for what can't be remembered (memory.check), or when the memory it replaces isn't one that applies;
     NotFound for an unknown client."""
     client = store.get_client(client_id)
     ledger.require_active(client)
-    draft = draft.model_copy(update={"words": words_of(draft.words)})
-    settings = ledger.settings_for(client)
-    memory.check(draft, settings)
-    if draft.replaces is not None and all(m.id != draft.replaces for m in memory.in_force(settings.memories)):
-        raise InvalidInput("The memory this one replaces was not found, or it is forgotten already.")
-    return store.add_memory(client_id, draft)
+    return store.add_memory(client_id, _checked(draft, ledger.settings_for(client)))
+
+
+def preview(store: MongoStore, client_id: int, draft: MemoryDraft) -> MemoryPreview:
+    """What a memory made by hand would do, before it is kept (spec section 2: a new memory says so when it is made):
+    the client's open-year lines it would recode and the memories in use whose lines those are now, tried as the offer
+    tries one, with no row; the memory it replaces, if any, as forgotten. Keeps nothing. InvalidInput for what make
+    would refuse; NotFound for an unknown client."""
+    b = books._books(store, client_id)
+    settings = b.settings
+    draft = _checked(draft, settings)
+    rows, _ = books._matched(b, settings)
+    recoded, overlaps = _trial(b, settings, rows, draft)
+    shown = draft.model_copy(update={"payee": memory.payee_key(draft.payee)})
+    return MemoryPreview(description=memory.describe(shown), account_name=_account_name(draft.account_code),
+                         lines=len(recoded), overlaps=overlaps)
 
 
 def forget(store: MongoStore, client_id: int, memory_id: int) -> Memory:

@@ -31,9 +31,9 @@ from ledgersync.model_client import ModelClient
 from ledgersync.jobs import JobStore
 from ledgersync.matching import match
 from ledgersync.models import (AnalysisResult, BankCheck, BusinessSettings, BusinessType, ChangeDraft, ChatThread,
-                               Client,
+                               Client, Direction,
                                ClientFields, ClientPatch, ClientSummary, Decision, InvoiceSummary, Ledger,
-                               LedgerRequest, ManualUpload, Memory, MemoryDraft, MemoryView, VatFigures,
+                               LedgerRequest, ManualUpload, Memory, MemoryDraft, MemoryPreview, MemoryView, VatFigures,
                                OpeningBalances, PostedTrialBalance, Question, RememberOffer, ReviewDetail, RowPatch,
                                TransactionList, TrialBalance, UploadPatch, Year, YearSummary)
 from ledgersync.questions import Answer
@@ -841,6 +841,16 @@ def create_app(settings: Optional[Settings] = None, *, model_client=None, store:
         """What "Always" would do for a bank or card line a person coded to account_code, narrowed by words
         (remembering.offer): asked by the pages after the change, so they can offer Always / Just this once."""
         return remembering.offer(store, client_id, row_id, account_code, tuple(words or ()))
+
+    @app.get("/api/clients/{client_id}/memories/preview", response_model=MemoryPreview)
+    def preview_memory(client_id: int, account_code: str, payee: str = "", words: Optional[list[str]] = Query(None),
+                       direction: Optional[Direction] = None, replaces: Optional[int] = None):
+        """What a memory made by hand would do before it is kept (remembering.preview): the open-year lines it would
+        recode and the memories whose lines those are. Read-only: the list's form shows it, then saves on a second
+        press."""
+        return remembering.preview(store, client_id, MemoryDraft(
+            payee=payee, words=tuple(words or ()), direction=direction, account_code=account_code, how="by_hand",
+            replaces=replaces))
 
     @app.get("/api/clients/{client_id}/years/{start}/memories", response_model=list[MemoryView])
     def year_memories(client_id: int, start: dt.date):

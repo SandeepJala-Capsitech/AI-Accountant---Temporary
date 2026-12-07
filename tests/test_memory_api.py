@@ -258,3 +258,40 @@ def test_an_unknown_row_client_or_year_is_not_found(api):
     assert client.delete(f"/api/clients/{cid}/memories/99").status_code == 404
     assert client.post("/api/clients/999/memories",
                        json={"payee": "TROOLI", "account_code": "7502", "how": "correction"}).status_code == 404
+
+
+def preview(client, cid, **draft):
+    words = draft.pop("words", [])
+    return client.get(f"/api/clients/{cid}/memories/preview", params={**draft, "words": words})
+
+
+def test_a_memory_made_by_hand_says_what_it_would_do_before_it_is_kept(api):
+    # Final review I3: the list's form saved a memory at once, with no word of the lines it recodes (spec section 2:
+    # a new memory says so when it is made). The preview says it, and keeps nothing.
+    client = api()
+    cid = add(client)
+    manual(client, cid, *[trooli(n) for n in range(3)], line("s0", "07-02", "SHELL SEVENOAKS", "Shell"))
+    kept = remember(client, cid, payee="TROOLI LTD", account_code="7502", how="by_hand")
+    found = preview(client, cid, words=["trooli"], account_code="7504")
+    assert found.status_code == 200, found.text
+    body = found.json()
+    assert (body["lines"], body["description"], body["account_name"]) == (3, "lines mentioning trooli",
+                                                                           "Office Stationery")
+    assert [o["id"] for o in body["overlaps"]] == [kept["id"]]   # it takes the lines the TROOLI memory codes
+    # Changing the TROOLI memory itself: its lines move, and the memory it replaces isn't one it takes them from.
+    changed = preview(client, cid, payee="TROOLI", account_code="7504", replaces=kept["id"]).json()
+    assert (changed["lines"], changed["overlaps"]) == (3, [])
+    assert preview(client, cid, payee="TROOLI", account_code="7502").json()["lines"] == 0   # already there
+    refused = preview(client, cid, words=["a"], account_code="7504")
+    assert (refused.status_code, refused.json()["detail"]["code"]) == (422, "invalid_input")
+    assert [m["id"] for m in client.get(f"/api/clients/{cid}/years/{YEAR}/memories").json()] == [kept["id"]]
+
+
+def test_a_line_with_no_payee_is_offered_only_words_a_rule_on_words_alone_can_rest_on(api):
+    # Final review I3: a rule on words alone needs a word of 4 or more letters, so a shorter one isn't offered.
+    client = api()
+    cid = add(client)
+    ids = manual(client, cid, line("a", "05-02", "LONGCROFT VAN HIRE", "", "500.00", "7504"),
+                 line("b", "06-02", "LONGCROFT VAN", "", "600.00", "7504"),
+                 line("c", "07-02", "CARD PAYMENT TO SHELL", "", "60.00", "7400"))
+    assert offer(client, cid, ids["a"], "2330")["words_choices"] == [["longcroft"], ["hire"]]
