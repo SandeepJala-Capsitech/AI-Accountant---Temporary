@@ -9,7 +9,7 @@ from typing import Iterable, Optional, Sequence
 
 from . import accounts, payees
 from .errors import InvalidInput
-from .models import BusinessSettings, Memory, MemoryDraft, Transaction
+from .models import BusinessSettings, Direction, Memory, MemoryDraft, Transaction
 
 
 def payee_key(text: Optional[str]) -> str:
@@ -50,6 +50,17 @@ def matches(m: Memory, tx: Transaction) -> bool:
     return all(any(t.startswith(w) for t in tokens) for w in m.words)
 
 
+def _starts(tokens: Sequence[str]) -> frozenset[str]:
+    """Every start of every word of a line ("p", "pa", "pay", ... of "payjune"): a memory's word fits the line when it
+    is one of them, as matches has it."""
+    return frozenset(t[:k] for t in tokens for k in range(1, len(t) + 1))
+
+
+def _fits(m: Memory, direction: Direction, starts: frozenset[str]) -> bool:
+    """Whether a line of that direction, with those starts of words (_starts), fits the memory's direction and words."""
+    return (m.direction is None or m.direction == direction) and all(w in starts for w in m.words)
+
+
 def _in_words(payee: str, tokens: Sequence[str]) -> bool:
     """Whether the payee is a run of whole words of the description: its words in order, or a name spaced the other
     way when one side is a single word ("mcdonald s" is "MCDONALDS"; "buyaplan" is "BUY A PLAN")."""
@@ -69,10 +80,70 @@ def specificity(m: Memory) -> int:
     return (1 if m.payee else 0) + (2 if m.words else 0)
 
 
+def _rank(m: Memory) -> tuple[int, str, int]:
+    """How a memory ranks among those that match a line: the most specific first, then the newest, then, of two made
+    in the same second, the one made last (memory numbers rise)."""
+    return specificity(m), m.made_at, m.id
+
+
 def pick(memories: Iterable[Memory], tx: Transaction) -> Optional[Memory]:
-    """The memory that codes the line: of those that match, the most specific, and of those the newest."""
-    found = [m for m in memories if matches(m, tx)]
-    return max(found, key=lambda m: (specificity(m), m.made_at), default=None)
+    """The memory that codes the line: of those that match, the most specific, of those the newest, and of two made in
+    the same second the one made last. Tries each memory; Index finds the same one with a lookup."""
+    return max((m for m in memories if matches(m, tx)), key=_rank, default=None)
+
+
+class Index:
+    """Memories laid out so the one that codes a line is found by looking the line up, not by trying every memory on it
+    (spec section 7: a lookup per line; trying 330 memories on each of 7,800 lines took 8.6 seconds a
+    recalculation): payee memories by their payee with the spaces taken out (spacing doesn't matter, as matches has
+    it), rules on words alone by their longest word, and the line's words split into tokens once. pick gives what the
+    module's pick gives for the same memories."""
+
+    def __init__(self, memories: Iterable[Memory]):
+        self._by_payee: dict[str, list[Memory]] = {}
+        self._by_word: dict[str, list[Memory]] = {}
+        self._everywhere: list[Memory] = []   # neither payee nor words: check refuses one, but one would match all
+        for m in memories:
+            if m.payee:
+                self._by_payee.setdefault(m.payee.replace(" ", ""), []).append(m)
+            elif m.words:
+                self._by_word.setdefault(max(m.words, key=len), []).append(m)
+            else:
+                self._everywhere.append(m)
+        self._longest = max(map(len, self._by_payee), default=0)
+
+    def pick(self, tx: Transaction) -> Optional[Memory]:
+        """The memory that codes the line: as the module's pick would choose it from these memories."""
+        if not (self._by_payee or self._by_word or self._everywhere):
+            return None
+        tokens = line_tokens(tx.description)
+        named = payee_key(tx.counterparty)
+        if named:   # the line's whole payee, spaces ignored
+            found = list(self._by_payee.get(named.replace(" ", ""), ()))
+        else:       # a run of whole words of the description (_in_words says which)
+            found = [m for run in self._runs(tokens) for m in self._by_payee.get(run, ()) if _in_words(m.payee, tokens)]
+        starts: frozenset[str] = frozenset()
+        if self._by_word or any(m.words for m in found):
+            starts = _starts(tokens)
+            # A rule on words alone can fit only a line one of whose words starts with its longest word.
+            keys = (w for w in self._by_word if w in starts) if len(self._by_word) < len(starts) else (
+                w for w in starts if w in self._by_word)
+            found += [m for w in keys for m in self._by_word[w]]
+        found += self._everywhere
+        return max((m for m in found if _fits(m, tx.direction, starts)), key=_rank, default=None)
+
+    def _runs(self, tokens: Sequence[str]) -> set[str]:
+        """The line's runs of whole words, each joined without spaces, no longer than the longest payee kept: a payee a
+        line with no payee names is one of them."""
+        runs = set()
+        for i in range(len(tokens)):
+            joined = ""
+            for token in tokens[i:]:
+                joined += token
+                if len(joined) > self._longest:
+                    break
+                runs.add(joined)
+        return runs
 
 
 def in_force(memories: Iterable[Memory], at: Optional[str] = None) -> tuple[Memory, ...]:
@@ -96,11 +167,12 @@ class Memories:
     """The client's memories as they code its lines (the settings' memories and closed years): a closed year's lines
     by those in force when it closed, so it keeps its figures whatever is made or forgotten since; any other line's,
     an undated one's too, by those in force now. Reopened, a year's lines are coded by those in force now. Each set is
-    worked out once."""
+    worked out once, with its Index."""
 
     def __init__(self, settings: BusinessSettings):
         self._settings = settings
         self._sets: dict[Optional[str], tuple[Memory, ...]] = {}
+        self._indexes: dict[Optional[str], Index] = {}
 
     def closed_at(self, day: Optional[dt.date]) -> Optional[str]:
         """When the closed year holding the day was closed; None for a day of an open year, or no day."""
@@ -116,8 +188,11 @@ class Memories:
         return self._sets[at]
 
     def pick(self, tx: Transaction) -> Optional[Memory]:
-        """The memory that codes the line, of those that code a line of its day (pick)."""
-        return pick(self.on(tx.date), tx)
+        """The memory that codes the line, of those that code a line of its day (pick), looked up in their Index."""
+        at = self.closed_at(tx.date)
+        if at not in self._indexes:
+            self._indexes[at] = Index(self.on(tx.date))
+        return self._indexes[at].pick(tx)
 
 
 def describe(m: MemoryDraft) -> str:

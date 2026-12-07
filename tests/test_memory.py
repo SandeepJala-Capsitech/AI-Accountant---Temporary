@@ -145,3 +145,51 @@ def test_amazon_marketplace_spellings_are_amazon():
     for spelling in ("AMZNMKTPLACE", "AMZN Mktp UK", "Amazon.co.uk*AB12", "AMZNMktplace"):
         with pytest.raises(InvalidInput, match="Amazon"):
             memory.check(MemoryDraft(payee=spelling, account_code="7500", how="correction"), BusinessSettings())
+
+
+def test_of_two_memories_as_narrow_made_in_the_same_second_the_one_made_last_wins():
+    # Final review M4: times are kept to the second, so two memories made in one second tied, and the first listed won.
+    first = mem(1, payee="TROOLI", account="7502", made_at="2026-01-01T09:00:00+00:00")
+    second = mem(2, payee="TROOLI", account="7504", made_at="2026-01-01T09:00:00+00:00")
+    assert memory.pick([first, second], line("TROOLI")).id == 2
+    assert memory.pick([second, first], line("TROOLI")).id == 2
+    assert memory.Index([first, second]).pick(line("TROOLI")).id == 2
+
+
+def _generated(seed: int = 7) -> tuple[list[Memory], list]:
+    """Hundreds of memories (payees spaced every way, words, rules on words alone, both directions, many made in the
+    same second) and thousands of lines (with a payee written every way, or none, and words that start others)."""
+    import random
+    rnd = random.Random(seed)
+    names = ["trooli", "d smallman", "buy a plan", "buyaplan", "mcdonald s", "mcdonalds", "travis perkins", "tide",
+             "angel", "p j", "m meloni", "hmrc shipley", "small man", "a d"] + [f"supplier {k}" for k in range(80)]
+    vocab = ["roof", "pay", "payjune", "exp", "longcroft", "longcroft1301", "card", "ref", "flat", "rent", "fee",
+             "kindle", "transfer", "faster", "payment", "sevenoaks", "goods", "ltd", "x9", "1301"]
+    memories = []
+    for k in range(1, 361):
+        payee = rnd.choice(names) if rnd.random() < 0.8 else ""
+        words = tuple(rnd.sample(vocab, rnd.choice([0, 0, 1, 2]) if payee else rnd.choice([1, 2])))
+        memories.append(Memory(id=k, payee=payee_key(payee), words=words,
+                               direction=rnd.choice([None, Direction.IN, Direction.OUT]), account_code="7502",
+                               made_by="user", how="correction", made_at=f"2026-01-0{rnd.randint(1, 3)}T09:00:00"))
+    lines = []
+    for _ in range(4000):
+        name = rnd.choice(names)
+        written = rnd.choice([name.upper(), name.title() + " Ltd", name.replace(" ", ""), f"Mrs {name}", name])
+        noise = rnd.sample(vocab, rnd.randint(0, 4)) + [rnd.choice(names).upper() for _ in range(rnd.randint(0, 2))]
+        rnd.shuffle(noise)
+        description = " ".join([written, *noise]) if rnd.random() < 0.7 else " ".join([*noise, written])
+        lines.append(row(description=description, counterparty=written if rnd.random() < 0.6 else None,
+                         direction=rnd.choice(["in", "out"]), gross="10.00"))
+    return memories, lines
+
+
+def test_the_index_picks_the_memory_trying_every_memory_picks():
+    # Final review I2: matching looks a line's memory up in an Index rather than trying every memory on every line;
+    # it must pick the same one.
+    memories, lines = _generated()
+    index = memory.Index(memories)
+    picked = [(memory.pick(memories, tx) or mem(0)).id for tx in lines]
+    assert [(index.pick(tx) or mem(0)).id for tx in lines] == picked
+    assert sum(1 for k in picked if k) > 1000   # most lines are coded, by memories of every kind
+    assert {memory.specificity(m) for m in memories if m.id in set(picked)} == {1, 2, 3}
