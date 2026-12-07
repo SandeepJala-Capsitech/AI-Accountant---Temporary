@@ -151,7 +151,8 @@ points out a director's loan the director owes the company (s455).
   code the lines on every recalculation, after a person's own choice and after the transfers both statements show,
   and before the other rules (HMRC, shares, VAT, unmatched transfers) and the model, in open years only. Nothing is
   written to the row, so forgetting a memory puts its lines back. A remembered line says "Coded as you said on
-  {date}: {payee} to {account}" and offers "Forget this".
+  12 Nov 2026: TROOLI → Telephone and Internet" and offers "Forget this"; what comes before the arrow describes what
+  the memory matches, so it names the words too ("TROOLI mentioning roof", "lines mentioning longcroft").
 - **Insurance.** The gap between a premium and its total is Insurance Premium Tax, not VAT, and isn't flagged.
 
 ### MongoDB only
