@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { MemoryView, RememberOffer } from './clients.ts'
 import {
-  accountToRemember, contradictionText, draftFrom, forgetQuestion, handDraft, askingAfter, linesText, madeText, memoryHeading, memoryMarks,
+  accountToRemember, contradictionText, directionText, draftFrom, forgetQuestion, handDraft, askingAfter, linesText, madeText, memoryHeading, memoryMarks,
   overlapText, promptText, rememberedText, updateDraft, updatedText,
 } from './remember.ts'
 
@@ -18,16 +18,26 @@ const view = (change: Partial<MemoryView> = {}): MemoryView => ({
   description: 'TROOLI LTD', account_name: 'Telephone and Internet', lines: 5, overlaps: [], overridden: 0, ...change,
 })
 
-test('the prompt asks to always code the payee’s lines to the account, for the client', () => {
-  assert.equal(promptText(offer(), 'Avanti'), 'Always code TROOLI LTD lines to Telephone and Internet for Avanti?')
+test('the prompt asks to always code the payee’s payments, or money from it, as the account, for the client', () => {
+  assert.equal(promptText(offer(), 'Avanti'), 'Always code payments to TROOLI LTD as Telephone and Internet for Avanti?')
+  assert.equal(promptText(offer({ direction: 'in' }), 'Avanti'),
+               'Always code money from TROOLI LTD as Telephone and Internet for Avanti?')
+  assert.equal(promptText(offer({ direction: null }), 'Avanti'),
+               'Always code TROOLI LTD lines as Telephone and Internet for Avanti?')
 })
 
 test('a narrower rule names the words its lines mention, joined with "and"', () => {
   const smallman = offer({ payee: 'D SMALLMAN', account_name: "Director's Loan Account" })
   assert.equal(promptText(smallman, 'Beatty Road', ['roof']),
-               "Always code D SMALLMAN lines mentioning roof to Director's Loan Account for Beatty Road?")
+               "Always code payments to D SMALLMAN mentioning roof as Director's Loan Account for Beatty Road?")
   assert.equal(promptText(smallman, 'Beatty Road', ['flat', 'roof']),
-               "Always code D SMALLMAN lines mentioning flat and roof to Director's Loan Account for Beatty Road?")
+               "Always code payments to D SMALLMAN mentioning flat and roof as Director's Loan Account for Beatty Road?")
+})
+
+test('the memory list says which way a memory codes', () => {
+  assert.equal(directionText(view({ direction: 'out' })), 'Money out')
+  assert.equal(directionText(view({ direction: 'in' })), 'Money in')
+  assert.equal(directionText(view({ direction: null })), 'Either way')
 })
 
 test('a rule on words alone, for a line that names no payee, asks about the lines that mention them', () => {

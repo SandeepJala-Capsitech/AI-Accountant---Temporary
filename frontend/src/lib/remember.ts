@@ -14,10 +14,20 @@ const linesOf = (payee: string, words: string[]) => {
   return payee ? `${payee} lines${mentioning}` : `lines${mentioning}`
 }
 
-// The question Always answers: "Always code TROOLI LTD lines to Telephone and Internet for Avanti?". words: those
-// chosen to narrow the rule.
-export const promptText = (offer: RememberOffer, client: string, words: string[] = []) =>
-  `Always code ${linesOf(offer.payee, words)} to ${offer.account_name} for ${client}?`
+// The question Always answers: "Always code payments to TROOLI LTD as Telephone and Internet for Avanti?" (money from
+// it, for a line coming in), the direction the memory codes. words: those chosen to narrow the rule. A rule on words
+// alone ("Always code lines mentioning longcroft to …") codes either way.
+export const promptText = (offer: RememberOffer, client: string, words: string[] = []) => {
+  if (!offer.payee) return `Always code ${linesOf('', words)} to ${offer.account_name} for ${client}?`
+  const mentioning = words.length ? ` mentioning ${words.join(' and ')}` : ''
+  const who = offer.direction === 'out' ? `payments to ${offer.payee}${mentioning}`
+    : offer.direction === 'in' ? `money from ${offer.payee}${mentioning}` : linesOf(offer.payee, words)
+  return `Always code ${who} as ${offer.account_name} for ${client}?`
+}
+
+// Which way a memory codes, as the memory list says it.
+export const directionText = (m: Pick<MemoryView, 'direction'>) =>
+  m.direction === 'out' ? 'Money out' : m.direction === 'in' ? 'Money in' : 'Either way'
 
 // How many other lines Always would recode, after "this line": nothing when there are none.
 export const linesText = (n: number) => (n > 0 ? `and ${plural(n, 'other line', 'other lines')}` : '')

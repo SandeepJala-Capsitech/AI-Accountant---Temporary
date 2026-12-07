@@ -85,8 +85,10 @@ Memory
   id, client_id, firm_id (one firm today; carried so hints never cross firms later)
   match:
     payee        the payee, as the row's counterparty names it, normalised (lowercase, words only, company suffixes
-                 dropped, as payees._words); matched with matching.same_supplier, so "TROOLI LTD" and "Trooli Ltd"
-                 are one payee
+                 dropped, as payees._words); a line matches when its own payee is that whole name, spaces
+                 ignored ("TROOLI LTD" and "Trooli Limited" are one payee, "buy a plan" and "BUYAPLAN" too, "tide"
+                 is not "Zoom ... Tide Card"); a line with no payee matches on the name as a run of whole words of
+                 its description
     words        optional: words the line's text must hold ("roof", "pay", "longcroft"), when a payee's lines are of
                  different kinds, or for a keyword rule with no payee; each must start a word of the line, so
                  "longcroft" matches "Longcroft1301" and "LongcroftAppliance", and "pay" matches "PAYJUNE"
@@ -210,35 +212,43 @@ Each of these is a change in the log (`memory_made`, actor `user`), so the upkee
 - In the app: the overview says how many lines memories coded this year, and the memory list how many each codes.
 
 Result of the learning test (`python -m eval.memory_learning eval/private/workbooks`; the first three months of each
-year make the memories, each in the direction of the line it comes from; the rest are scored; `before` and `after`
-are the share of later lines coded as the accountant coded them; later lines the app coded to the client's own bank
-accounts are transfers, which matching protects, so they are left out and counted as `skipped_transfers`):
+year, to the same day three calendar months on, make the memories, each in the direction of the line it comes from;
+the rest are scored; `before` and `after` are the share of later lines coded as the accountant coded them; later
+lines the app coded to the client's own bank accounts are transfers, which matching protects when both statements
+show them, so they are left out and counted as `skipped_transfers`):
 
 | company | lines_later | before | after | changed | fixed | worse | changed_without_memory | memories | refused | skipped_transfers |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2102-commodities | 16 | 100.0% | 93.8% | 1 | 0 | 1 | 0 | 3 | 0 | 0 |
-| 3am-an | 263 | 49.4% | 62.0% | 33 | 33 | 0 | 0 | 7 | 1 | 0 |
-| 3d-planning | 1064 | 25.8% | 49.3% | 298 | 273 | 23 | 0 | 131 | 14 | 10 |
-| 4green1red | 196 | 57.7% | 68.4% | 21 | 21 | 0 | 0 | 24 | 0 | 74 |
+| 2102-commodities | 16 | 100.0% | 93.8% | 1 | 0 | 1 | 0 | 2 | 1 | 0 |
+| 3am-an | 263 | 49.4% | 64.3% | 39 | 39 | 0 | 0 | 7 | 1 | 0 |
+| 3d-planning | 1064 | 25.8% | 49.7% | 306 | 279 | 25 | 0 | 130 | 15 | 10 |
+| 4green1red | 173 | 57.2% | 69.9% | 22 | 22 | 0 | 0 | 27 | 0 | 70 |
 | avanti-cic | 270 | 45.2% | 50.4% | 14 | 14 | 0 | 0 | 8 | 9 | 0 |
 | beatty-2025 | 59 | 27.1% | 74.6% | 37 | 28 | 0 | 0 | 3 | 0 | 0 |
 | beatty-2026 | 40 | 22.5% | 90.0% | 27 | 27 | 0 | 0 | 5 | 0 | 0 |
-| green-courier | 5387 | 81.0% | 88.8% | 416 | 416 | 0 | 0 | 121 | 6 | 425 |
+| green-courier | 5387 | 81.0% | 88.9% | 423 | 423 | 0 | 0 | 121 | 6 | 425 |
 | jen-c-events | 52 | 46.2% | 51.9% | 3 | 3 | 0 | 0 | 3 | 0 | 0 |
 | lumiadd | 206 | 71.8% | 81.1% | 19 | 19 | 0 | 0 | 14 | 2 | 0 |
 | mint-2024-25 | 47 | 66.0% | 85.1% | 9 | 9 | 0 | 0 | 1 | 0 | 0 |
 | mint-2025-26 | 81 | 77.8% | 85.2% | 6 | 6 | 0 | 0 | 3 | 1 | 0 |
 | pitch-direct | 34 | 79.4% | 85.3% | 2 | 2 | 0 | 0 | 5 | 0 | 0 |
-| TOTAL | 7715 | 69.2% | 79.9% | 886 | 851 | 24 | 0 | 328 | 33 | 509 |
+| TOTAL | 7692 | 69.2% | 80.2% | 908 | 871 | 26 | 0 | 329 | 35 | 505 |
 
-Across 7,715 later lines the same-account rate rises from 69.2% to 79.9% (851 lines fixed), no line a memory doesn't
-match changes, and `worse` (right before, wrong after) is 24 lines. Two first runs changed the rules: a payee memory
-caught lines that only contained its words ("tide" on every "Tide Card" line, "angel" on "DEBORAH ANGEL"), so it now
-matches the line's whole payee name; and a payee that both charges and pays the client (Tide's fees and its receipt)
-had one coded as the other, so a memory now takes its line's direction. 23 of the remaining 24 are 3d-planning's,
-where the accountant coded the same payees to the director's loan early in the year and to expenses later: no rule
-made from the first months can get those right. The last is 2102's Revolut fee refund (money in), caught by a memory
-made from Revolut's money-in crypto conversions.
+Across 7,692 later lines the same-account rate rises from 69.2% to 80.2% (871 lines fixed) and `worse` (right before,
+wrong after) is 26 lines. What the test does not say: `changed_without_memory` is 0 by construction (a line no memory
+matches keeps the app's account), so it checks the harness, not the app; a memory's knock-on effects through
+matching's other rules (HMRC, unmatched transfers, VAT) are not measured; payees the accountant coded to several
+accounts with no words to tell them apart, payees with no counterparty, and HMRC (a memory needs words) make no
+memory; one-sided transfers are not protected in the app, so the skipped transfers flatter it a little. Separately,
+re-matching all 13 companies offline with no memories changed nothing.
+
+Three first runs changed the rules: a payee memory caught lines that only contained its words ("tide" on every "Tide
+Card" line, "angel" on "DEBORAH ANGEL"), so it now matches the line's whole payee name, spaces ignored; a payee that
+both charges and pays the client had one coded as the other, so a memory takes its line's direction; and HMRC, paid
+for VAT, PAYE and corporation tax alike, can't be remembered without words. 25 of the 26 remaining `worse` lines are
+3d-planning's, where the accountant coded the same payees to the director's loan early in the year and to expenses
+later: no rule made from the first months can get those right. The last is 2102's Revolut fee refund (money in),
+caught by a memory made from Revolut's money-in crypto conversions.
 
 ## Phasing
 

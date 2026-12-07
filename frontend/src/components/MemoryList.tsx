@@ -5,7 +5,7 @@ import { useClientYear } from '@/components/ClientYearContext'
 import { useConfirm } from '@/components/ConfirmDialog'
 import MemoryForm from '@/components/MemoryForm'
 import { forgetMemory, listMemories, type MemoryView } from '@/lib/clients'
-import { forgetQuestion, madeText, memoryHeading, memoryMarks } from '@/lib/remember'
+import { directionText, forgetQuestion, madeText, memoryHeading, memoryMarks } from '@/lib/remember'
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -70,6 +70,7 @@ export default function MemoryList() {
               <thead>
                 <tr>
                   <th>What it matches</th>
+                  <th>Direction</th>
                   <th>Account</th>
                   <th>Made</th>
                   <th className="num">Lines this year</th>
@@ -87,6 +88,7 @@ export default function MemoryList() {
                         </div>
                       ))}
                     </td>
+                    <td>{directionText(m)}</td>
                     <td>{m.account_name}</td>
                     <td className="small">{madeText(m)}</td>
                     <td className="num">{m.forgotten_at ? '—' : m.lines}</td>
