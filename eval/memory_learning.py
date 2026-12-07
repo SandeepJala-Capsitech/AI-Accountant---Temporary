@@ -5,8 +5,9 @@ a person had corrected them with "Always": one payee memory to the accountant's 
 when the payee's lines go to different accounts by wording. The later months are then scored with and without the
 memories. Input: eval/private/workbooks/<slug>/{client.json, scored_lines.json}.
 
-Simplifications: matching's own exclusions (transfers both statements show, till lines, a person's choices) are
-ignored, so every later line a memory matches takes its account.
+Simplifications: matching's own exclusions for till lines and a person's choices are ignored, so every later line a
+memory matches takes its account. Later lines the app coded to one of the client's own bank accounts are transfers,
+which the app's matching protects from memories: they are left out and counted as skipped_transfers.
 
     python -m eval.memory_learning eval/private/workbooks
 """
@@ -39,6 +40,7 @@ class Report:
     changed_without_memory: int = 0
     memories: int = 0
     refused: int = 0
+    skipped_transfers: int = 0
     worse_lines: tuple = ()
 
 
@@ -98,7 +100,9 @@ def learn(lines: list[dict], year_start: dt.date, settings: BusinessSettings, fi
     cut = _add_months(year_start, first_months)
     first = [x for x in scored if _date(x["date"]) < cut]
     later = [x for x in scored if _date(x["date"]) >= cut]
-    report = Report(slug=slug, lines_later=len(later))
+    transfers = [x for x in later if x["coded"] in settings.bank_accounts]
+    later = [x for x in later if x["coded"] not in settings.bank_accounts]
+    report = Report(slug=slug, lines_later=len(later), skipped_transfers=len(transfers))
     memories: list[Memory] = []
     for draft in _drafts(first):
         try:
@@ -153,15 +157,15 @@ def table(reports: list[Report]) -> str:
         total.lines_later += r.lines_later
         total.before += r.before * r.lines_later
         total.after += r.after * r.lines_later
-        for f in ("changed", "fixed", "worse", "changed_without_memory", "memories", "refused"):
+        for f in ("changed", "fixed", "worse", "changed_without_memory", "memories", "refused", "skipped_transfers"):
             setattr(total, f, getattr(total, f) + getattr(r, f))
     if total.lines_later:
         total.before /= total.lines_later
         total.after /= total.lines_later
     head = ("company", "lines_later", "before", "after", "changed", "fixed", "worse", "changed_without_memory",
-            "memories", "refused")
+            "memories", "refused", "skipped_transfers")
     rows = [head] + [(r.slug, r.lines_later, f"{r.before:.1%}", f"{r.after:.1%}", r.changed, r.fixed, r.worse,
-                      r.changed_without_memory, r.memories, r.refused) for r in [*reports, total]]
+                      r.changed_without_memory, r.memories, r.refused, r.skipped_transfers) for r in [*reports, total]]
     return "\n".join("| " + " | ".join(str(c) for c in row) + " |" for row in
                      [rows[0], ("---",) * len(head), *rows[1:]])
 

@@ -2608,8 +2608,9 @@ def test_a_statement_that_comes_back_to_a_balance_books_both_lines_that_reach_it
 # tax owed when the year began (£21,600.75).
 
 def _hmrc(gross, text, account, **kw):
+    kw = {"counterparty": "HMRC", **kw}
     return helper_row(gross=Decimal(gross), account_code=account, bank_account="1200", document_type="statement",
-                      description=text, counterparty="HMRC", document_ref="h", date=dt.date(2025, 12, 2), **kw)
+                      description=text, document_ref="h", date=dt.date(2025, 12, 2), **kw)
 
 
 def test_a_payment_to_hmrc_shipley_is_never_vat_and_pays_the_tax_owed_it_is_nearest():
@@ -2941,11 +2942,12 @@ def test_the_most_specific_memory_codes_the_line():
 
 
 def test_a_memory_beats_the_hmrc_and_shares_rules():
+    # A memory's payee is the row's own counterparty, so the HMRC Shipley memory needs a row that says so.
     # 4 Green 1 Red's "START UP" money was a private investor's loan: once a person says so, it isn't asked again.
     start_up = helper_row(direction="in", gross=Decimal("50000.00"), account_code="3000", bank_account="1200",
                           document_type="statement", description="ABDULLAH M / ref: START UP",
                           counterparty="Abdullah M", document_ref="s", date=dt.date(2024, 12, 11))
-    shipley = _hmrc("1117.00", "Sent money to HMRC Shipley", "2202")
+    shipley = _hmrc("1117.00", "Sent money to HMRC Shipley", "2202", counterparty="HMRC Shipley")
     settings = _remembering(_memory("2300", payee="ABDULLAH M", id=1), _memory("2320", payee="HMRC SHIPLEY", id=2))
     ready = {tx.document_ref: tx for tx in normalise_and_match([start_up, shipley], settings)}
     assert ready["s"].account_code == "2300" and not [i for i in ready["s"].issues if i.code == "shares_unconfirmed"]

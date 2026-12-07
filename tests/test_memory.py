@@ -107,3 +107,17 @@ def test_a_memorys_words_must_be_plain_lowercase_words(words):
         memory.check(draft(payee="", words=words), SETTINGS)
     with pytest.raises(InvalidInput):
         memory.check(draft(payee="AMAZON UK", words=words), SETTINGS)
+
+
+def test_a_payee_memory_needs_the_whole_payee_name_when_the_line_has_one():
+    assert not memory.matches(mem(payee="angel"), line(description="704 DEBORAH ANGEL", counterparty="Deborah Angel"))
+    assert not memory.matches(mem(payee="tide"), line(description="ZOOM.US 888 Tide Card: ****1234", counterparty="Zoom"))
+    assert not memory.matches(mem(payee="p j"), line(description="MR J P ROWE", counterparty="J P Rowe"))
+    assert memory.matches(mem(payee="trooli"), line(counterparty="TROOLI LIMITED"))
+
+
+def test_a_line_with_no_payee_matches_on_a_contiguous_run_of_whole_words():
+    assert memory.matches(mem(payee="trooli"), line(description="TROOLI LTD / ref: TROOLI-9000528"))
+    assert memory.matches(mem(payee="d smallman"), line(description="D SMALLMAN , FLAT 3 ROOF"))
+    assert not memory.matches(mem(payee="d smallman"), line(description="MRS A D SMALL MAN"))
+    assert not memory.matches(mem(payee="smallman d"), line(description="D SMALLMAN , FLAT 3 ROOF"))

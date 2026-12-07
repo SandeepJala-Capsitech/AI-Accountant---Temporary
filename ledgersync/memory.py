@@ -29,17 +29,25 @@ def choice_words(text: Optional[str]) -> frozenset[str]:
 
 
 def matches(m: Memory, tx: Transaction) -> bool:
-    """Whether the memory codes the line: its direction fits; its payee, if it has one, is all among the line's payee
-    or all among the words of its description (for a line with no payee); and each of its words starts a word of
-    the description ("longcroft" fits "Longcroft1301", "pay" fits "PAYJUNE")."""
+    """Whether the memory codes the line: its direction fits; its payee, if it has one, is the line's whole payee
+    (after payee_key: "TROOLI LTD" and "Trooli Limited" are both "trooli") or, for a line with no payee, a run of
+    whole words of its description; and each of its words starts a word of the description ("longcroft" fits
+    "Longcroft1301", "pay" fits "PAYJUNE"). The whole name, not a word inside it: the learning test on the
+    workbooks showed "tide" catching every "... Tide Card" line, "angel" catching "DEBORAH ANGEL" and initials
+    matching inside other names."""
     if m.direction is not None and m.direction != tx.direction:
         return False
     tokens = line_tokens(tx.description)
     if m.payee:
-        wanted = m.payee.split()
-        named = payee_key(tx.counterparty).split()
-        if not (all(w in named for w in wanted) or all(w in tokens for w in wanted)):
-            return False
+        named = payee_key(tx.counterparty)
+        if named:
+            if named != m.payee:
+                return False
+        else:
+            wanted = m.payee.split()
+            n = len(wanted)
+            if not any(list(tokens[i:i + n]) == wanted for i in range(len(tokens) - n + 1)):
+                return False
     return all(any(t.startswith(w) for t in tokens) for w in m.words)
 
 
