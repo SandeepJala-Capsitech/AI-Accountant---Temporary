@@ -1,23 +1,32 @@
 """The learning test for coding memories, on the accountants' workbooks (saved data only, no model calls).
 
-For each company, the lines of its first months where the app coded differently from the accountant are taken as if
-a person had corrected them with "Always" (a memory takes its line's direction, so a payee's receipts and payments
-are learned apart): one payee memory to the accountant's account, or payee + words memories
-when the payee's lines go to different accounts by wording. The later months are then scored with and without the
-memories. Input: eval/private/workbooks/<slug>/{client.json, scored_lines.json}.
+For each company, the lines of its first months (those before year_start plus three calendar months, on the same day)
+where the app coded differently from the accountant are taken as if a person had corrected them with "Always". A
+memory takes its line's direction, so a payee's receipts and payments are learned apart. For each payee and direction
+whose lines the app got wrong: one payee memory to the accountant's account when the accountant used one account for
+all of that payee's lines; when the accountant used several, payee + words memories, one per account, with the words
+that tell that account's lines apart (none: no memory, as a person wouldn't say "always" for a payee they code two
+ways). The later months are then scored with and without the memories. Input:
+eval/private/workbooks/<slug>/{client.json, scored_lines.json}.
 
-Simplifications: matching's own exclusions for till lines and a person's choices are ignored, so every later line a
-memory matches takes its account. Later lines the app coded to one of the client's own bank accounts are transfers,
-which the app's matching protects from memories: they are left out and counted as skipped_transfers.
+What it does not simulate: lines with no counterparty make no memories (the pages' words-only rules are not
+simulated); matching's own exclusions for till lines and a person's choices are ignored, so every later line a memory
+matches takes its account. Later lines the app coded to one of the client's own bank accounts are transfers; matching
+protects those from memories when both statements show them (paired), so they are left out and counted as
+skipped_transfers (a one-sided transfer isn't protected in the app, so this is a little kind to memories).
+
+changed_without_memory is 0 by construction (a line no memory matches keeps the app's account), so it checks the
+harness, not the app. What a memory does to a line through matching's other rules (HMRC, unmatched transfers, VAT) is
+not measured here. Separately, re-matching all 13 companies offline with no memories changed nothing.
 
     python -m eval.memory_learning eval/private/workbooks
 """
 from __future__ import annotations
 
 import datetime as dt
+import calendar
 import json
 import sys
-from collections import Counter
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -51,8 +60,10 @@ def _date(text: str) -> dt.date:
 
 
 def _add_months(d: dt.date, n: int) -> dt.date:
+    """The same day n months on (the month's last day when it has no such day: 31 Jan + 1 month is 28 or 29 Feb)."""
     i = d.month - 1 + n
-    return dt.date(d.year + i // 12, i % 12 + 1, 1)
+    year, month = d.year + i // 12, i % 12 + 1
+    return dt.date(year, month, min(d.day, calendar.monthrange(year, month)[1]))
 
 
 def _amount(text) -> Decimal:
@@ -68,6 +79,9 @@ def _transaction(line: dict) -> Transaction:
 
 
 def _drafts(first: list[dict]) -> list[MemoryDraft]:
+    """The memories a person would make from the first months' lines: see the module docstring. Words for an account
+    are those (memory.choice_words, without the payee's own words) that all of its lines hold and none of the payee's
+    lines for other accounts do, the two longest, since one example line alone can't say which words matter."""
     by_payee: dict[tuple[str, str], list[dict]] = {}
     for line in first:
         key = memory.payee_key(line.get("counterparty"))
@@ -80,8 +94,7 @@ def _drafts(first: list[dict]) -> list[MemoryDraft]:
             continue
         accounts = {x["expected"] for x in lines}
         if len(accounts) == 1:
-            account = Counter(x["expected"] for x in wrong).most_common(1)[0][0]
-            drafts.append(MemoryDraft(payee=key, direction=direction, account_code=account, how="imported"))
+            drafts.append(MemoryDraft(payee=key, direction=direction, account_code=accounts.pop(), how="imported"))
             continue
         payee_words = set(key.split())
         for account in sorted({x["expected"] for x in wrong}):
@@ -97,6 +110,9 @@ def _drafts(first: list[dict]) -> list[MemoryDraft]:
 
 def learn(lines: list[dict], year_start: dt.date, settings: BusinessSettings, first_months: int = 3,
           slug: str = "") -> Report:
+    """Learns from one company's scored lines (the dicts of its scored_lines.json) and scores the later months with
+    and without the memories. year_start starts the company's year; settings are its own (memory.check refuses what a
+    memory can't be)."""
     scored = [x for x in lines if x.get("expected") and x.get("verdict") not in SKIPPED]
     cut = _add_months(year_start, first_months)
     first = [x for x in scored if _date(x["date"]) < cut]
@@ -112,7 +128,8 @@ def learn(lines: list[dict], year_start: dt.date, settings: BusinessSettings, fi
             report.refused += 1
             continue
         n = len(memories) + 1
-        memories.append(Memory(**draft.model_dump(), id=n, made_at=f"2000-01-01T00:00:{n:02d}"))
+        made_at = (dt.datetime(2000, 1, 1) + dt.timedelta(seconds=n)).isoformat()   # ordered, valid for any count
+        memories.append(Memory(**draft.model_dump(), id=n, made_at=made_at))
     report.memories = len(memories)
     worse = []
     before = after = 0
@@ -137,12 +154,14 @@ def learn(lines: list[dict], year_start: dt.date, settings: BusinessSettings, fi
 
 
 def settings_for(client: dict) -> BusinessSettings:
+    """The company's settings from its client.json: its bank and card accounts (app_code) and business type."""
     codes = tuple(b["app_code"] for b in client.get("bank_accounts", []))
     return BusinessSettings(business_name=client.get("name", ""), business_type=client.get("business_type"),
                             bank_accounts=codes or ("1200",), bank_account=(codes or ("1200",))[0])
 
 
 def learn_folder(root: Path, first_months: int = 3) -> list[Report]:
+    """One Report per company folder under root (those holding a scored_lines.json), in name order."""
     reports = []
     for folder in sorted(p for p in Path(root).iterdir() if (p / "scored_lines.json").exists()):
         client = json.loads((folder / "client.json").read_text())
@@ -153,6 +172,7 @@ def learn_folder(root: Path, first_months: int = 3) -> list[Report]:
 
 
 def table(reports: list[Report]) -> str:
+    """The reports as a markdown table, one row per company and a total row weighted by lines_later."""
     total = Report(slug="TOTAL")
     for r in reports:
         total.lines_later += r.lines_later

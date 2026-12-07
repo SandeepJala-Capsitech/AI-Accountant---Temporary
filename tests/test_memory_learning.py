@@ -68,3 +68,23 @@ def test_a_memory_takes_the_direction_of_the_line_it_comes_from():
     lines = [line("10/04/2023", "TROOLI", "7502", "7501"), line("12/09/2023", "TROOLI", "7502", "7501"), refund]
     r = learn(lines, START, SETTINGS)
     assert (r.memories, r.fixed, r.worse, r.changed) == (1, 1, 0, 1)
+
+
+def test_the_first_months_end_on_the_same_day_of_the_month_three_months_on():
+    start = dt.date(2024, 9, 29)
+    lines = [line("28/12/2024", "ACME", "7400", "7501"), line("29/12/2024", "ACME", "7400", "7501")]
+    r = learn(lines, start, SETTINGS)
+    assert (r.lines_later, r.fixed, r.memories) == (1, 1, 1)   # the 28th teaches, the 29th is scored
+
+
+def test_a_payee_paid_and_paying_gets_a_memory_for_each_direction():
+    receipt = lambda d: {**line(d, "ACME", "4900", "7501"), "paid_out": "", "paid_in": "10.00"}
+    lines = [line("10/04/2023", "ACME", "7400", "7501"), receipt("11/04/2023"),
+             line("12/09/2023", "ACME", "7400", "7501"), receipt("13/09/2023")]
+    r = learn(lines, START, SETTINGS)
+    assert (r.memories, r.fixed, r.worse, r.after) == (2, 2, 0, 1.0)
+
+
+def test_more_than_99_memories_are_made_in_order():
+    lines = [line("10/04/2023", f"SHOP{chr(97 + n // 26)}{chr(97 + n % 26)}", "7400", "7501") for n in range(130)]
+    assert learn(lines, START, SETTINGS).memories == 130
