@@ -2921,6 +2921,19 @@ def test_a_memory_doesnt_recode_a_line_that_names_one_of_the_clients_accounts():
     assert (ready.account_code, ready.remembered_by) == ("1200", None)
 
 
+def test_a_memory_doesnt_recode_a_line_already_on_the_account_it_names():
+    # Final review M2: only a line _named_accounts recoded was kept from the memories; one the reader had put on the
+    # account it names already (here, with the current account's side not read) was taken by the memory.
+    settings = _remembering(_memory("2300", words=("504110",)), settings=GREEN_COURIER)
+    [ready] = normalise_and_match([_line("1202", "out", "16000.00", dt.date(2023, 4, 3), "1200", "adv", ADVANCE)],
+                                  settings)
+    assert (ready.account_code, ready.remembered_by) == ("1200", None)
+    # Naming only its own account's number says nothing of where the money went: the memory codes it.
+    own = _line("1200", "out", "28.35", dt.date(2023, 4, 28), "7901", "own", "504110 A/C 40332209")
+    [ready] = normalise_and_match([own], settings)
+    assert (ready.account_code, ready.remembered_by) == ("2300", 1)
+
+
 def test_the_most_specific_memory_codes_the_line():
     # Green red ltd: TRAVIS PERKINS is repairs, but a line mentioning LONGCROFT is the sister company's, though the
     # TRAVIS PERKINS rule is newer; D SMALLMAN is a subcontractor, but his roof work was repairs.

@@ -1253,8 +1253,9 @@ def _remembered(rows: list[Transaction], settings: BusinessSettings, paired: set
     it leave it alone. It runs once the transfers both statements show are paired (paired), so a memory about who a
     payee is never pulls a real transfer out of its pair; and the cash a till client's summaries move from the till to
     the bank (till_takings) is left alone the same way, or its sales would be counted twice, as is a line that names
-    one of the client's account numbers (named_account), its own record of where the money went. A line a person coded
-    stays as it is, as does one not booked (a copy another statement already has). A closed year's lines are coded by
+    the number of one of the client's other accounts (_names_another_account), its own record of where the money went,
+    whether _named_accounts recoded it or the reader had put it there. A line a person coded stays as it is, as does
+    one not booked (a copy another statement already has). A closed year's lines are coded by
     the memories in force when it closed, so it keeps its figures; an open year's by those not forgotten
     (memory.Memories). Nothing is written to the row: once the memory is forgotten, the line is as read again."""
     out = list(rows)
@@ -1263,10 +1264,10 @@ def _remembered(rows: list[Transaction], settings: BusinessSettings, paired: set
     remembering = memory.Memories(settings)
     for n, tx in enumerate(rows):
         if (n in paired or tx.document_type != "statement" or tx.account_chosen or not booked_line(tx)
-                or any(i.code in ("till_takings", "named_account") for i in tx.issues)):
+                or any(i.code == "till_takings" for i in tx.issues)):
             continue
         found = remembering.pick(tx)
-        if found is None:
+        if found is None or _names_another_account(tx, settings):
             continue
         # The account is now the memory's, not the reader's: what the reader said of an account it couldn't find no
         # longer holds.
@@ -1276,6 +1277,12 @@ def _remembered(rows: list[Transaction], settings: BusinessSettings, paired: set
         out[n] = checked.model_copy(update={"remembered_by": found.id, "issues": checked.issues + [
             issue("remembered", _as_remembered(found), "info")]})
     return out
+
+
+def _names_another_account(tx: Transaction, settings: BusinessSettings) -> bool:
+    """Whether the line names the number of one of the client's accounts other than its own (_numbers_named): where
+    the money went, by the money's own record. Its own account's number says nothing of that."""
+    return bool(set(_numbers_named(tx, settings)) - {tx.bank_account or settings.bank_account})
 
 
 def _as_remembered(found: Memory) -> str:
