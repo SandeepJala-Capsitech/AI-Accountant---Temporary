@@ -324,10 +324,13 @@ def _saved_rows(b: _Books, n: Optional[int]) -> tuple[list[SavedRow], dict[int, 
     # asked or left by each year's materiality (materiality.decide).
     levels = {p: year_levels(ready, b.placed, b.years, p, b.client.materiality) for p in set(b.placed)}
     ready = decide(ready, b.placed, levels)
-    # The rows each issue is about, from their place in the rows matched to their row ids.
+    # The rows each issue is about, from their place in the rows matched to their row ids. A row is edited when a person
+    # changed it from what was read, or set its account even to the one read (a line a memory codes): either way the
+    # page offers Revert.
     rows = [SavedRow(**{**tx.model_dump(), "issues": [
                          {**i.model_dump(), "related": [b.stored[p].id for p in i.related]} for i in tx.issues]},
-                     id=row.id, upload_id=row.upload_id, edited=row.original is not None, original=row.original)
+                     id=row.id, upload_id=row.upload_id, edited=row.original is not None or row.tx.account_set,
+                     original=row.original)
             for k, (row, tx) in enumerate(zip(b.stored, ready)) if n is None or b.placed[k] == n]
     return rows, checks
 

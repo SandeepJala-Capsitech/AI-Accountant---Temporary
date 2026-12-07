@@ -1093,6 +1093,17 @@ def test_a_person_coding_a_remembered_line_back_to_the_account_read_keeps_it_the
     assert (line.account_code, line.remembered_by) == ("7502", memory.id)
 
 
+def test_a_line_set_back_to_the_account_read_is_shown_edited_so_the_page_offers_revert(store, acme):
+    # The re-review of C2: nothing on the line differs from what was read, so no original is kept, and the page (which
+    # offers Revert and the Edited badge on an edited row) gave no way back to the memory but a detour.
+    add_rows(store, acme, *troolis(date(2025, 6, 1)), bank_account="1200")
+    troolis_memory(store, acme)
+    [line] = ledger.change_row(store, acme, first_row_id(store, acme), RowPatch(account_code="7501")).transactions
+    assert (line.account_code, line.original, line.edited) == ("7501", None, True)
+    [line] = ledger.change_row(store, acme, line.id, RowPatch(revert=True)).transactions
+    assert line.edited is False
+
+
 def test_forgetting_a_memory_asks_again_what_the_line_asks(store, acme):
     unclear = troolis(date(2025, 6, 1), account_code="9998")
     unclear[0] = unclear[0].model_copy(update={"issues": [Issue(code="account_unclear", severity="warning",
