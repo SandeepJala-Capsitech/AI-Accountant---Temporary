@@ -825,8 +825,9 @@ def test_edit_row_changes_a_row_as_the_person_said_and_its_question_goes(mongo_s
     assert next(r for r in mongo_store.rows(staples) if r.id == receipt.id).tx.account_code == to
     made, again = deps.records.decisions(staples)
     assert (made.action, made.status, made.thread_id, made.row_ids) == ("edit_row", "applied", ctx.thread_id, [receipt.id])
-    assert made.before == {str(receipt.id): {"account_code": receipt.tx.account_code}}
-    assert made.after == {str(receipt.id): {"account_code": to}}
+    # The account is the person's from now on (account_set), which an undo takes back with it.
+    assert made.before == {str(receipt.id): {"account_code": receipt.tx.account_code, "account_set": False}}
+    assert made.after == {str(receipt.id): {"account_code": to, "account_set": True}}
     assert again.status == "refused" and "already says that" in again.reason   # asked twice, changed once
     assert receipt.id in deps.records.person_rows(staples)   # the person's own change: a review leaves it to them
     questions.refresh(mongo_store, deps.records, staples, YEAR)
@@ -1271,6 +1272,31 @@ def test_the_background_reviewer_cannot_remember_a_coding():
     assert "remember_coding" in PROFILES["lead"].tools
     assert "remember_coding" not in PROFILES["reviewer"].tools
     assert "remember_coding" not in PROFILES["reviewer"].prompt
+
+
+@pytest.mark.mongo
+def test_just_this_line_in_the_chat_keeps_a_remembered_line_on_the_account_it_was_read_as(mongo_store, deps, acme):
+    # Final review C2: "just this line" is edit_row. On a line a memory codes (7502), setting the account it was read
+    # as (7600) was refused as what the row already says, and had it been saved the memory would have taken it back.
+    from ledgersync import books, undo
+    first, _ = _two_trooli_lines(mongo_store, acme)
+    memory = remembering.make(mongo_store, acme, MemoryDraft(payee="TROOLI LTD", account_code="7502", how="by_hand"))
+
+    def line():
+        found = next(r for r in books.ledger(mongo_store, acme, YEAR).transactions if r.id == first)
+        return found.account_code, found.remembered_by, "remembered" in [i.code for i in found.issues]
+    assert line() == ("7502", memory.id, True)
+    model = ScriptedChatModel(replies=[
+        call("edit_row", row_id=first, change={"account_code": "7600"}, reason="Just this line."), say("Done.")])
+    list(stream_turn(build_agent(SETTINGS, deps, model=model, checkpointer=InMemorySaver()), context(acme),
+                     "Just this line, back to where it was."))
+
+    assert json.loads(answered(model, 1)[0].content)["status"] == "applied"
+    assert line() == ("7600", None, False)
+    # Undone, the line is the memory's again.
+    [made] = [d for d in deps.records.decisions(acme) if d.action == "edit_row"]
+    undo.undo_decision(mongo_store, deps.records, deps.locks, client_id=acme, decision_id=made.id, wait=0)
+    assert line() == ("7502", memory.id, True)
 
 
 @pytest.mark.mongo

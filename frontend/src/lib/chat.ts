@@ -310,6 +310,7 @@ export function formatMoney(s: string): string {
 const FIELD_NAMES: Record<string, string> = {
   gross: 'Amount', vat: 'VAT', net: 'Net', date: 'Date', description: 'Description', counterparty: 'Payee',
   account_code: 'Account', direction: 'Direction', excluded: 'Removed from the books', document_type: 'Document',
+  account_set: 'Account kept as you chose',   // the person's account, even the one read: no memory or rule changes it
 }
 const MONEY_FIELDS = new Set(['gross', 'vat', 'net', 'vat_posted', 'amount'])
 

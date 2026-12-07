@@ -130,7 +130,10 @@ def _stored(rows: list[dict]) -> list[StoredRow]:
             old = [OLD_TOTAL.search(i.get("message", "")) for i in data.get("issues", []) if i.get("code") == "total_mismatch"]
             if old and old[0]:
                 data["document_total"] = old[0].group(1).replace(",", "")
-        chosen = bool(original) and "account_code" in original and original["account_code"] != data.get("account_code")
+        # A person's account: changed from what was read, or set by them even to what was read (a line a memory
+        # codes shows the memory's account, so the one read is a choice too).
+        chosen = bool(data.get("account_set")) or (bool(original) and "account_code" in original
+                                                   and original["account_code"] != data.get("account_code"))
         stored_rows.append(StoredRow(r["id"], r["upload_id"], Transaction.model_validate({**data, "account_chosen": chosen}),
                                      original))
     return stored_rows
@@ -769,6 +772,8 @@ class MongoStore:
             if revert:
                 if "original_printed" in r_data:
                     r_data.update(r_data.pop("original_printed"))
+                    modified = True
+                if r_data.pop("account_set", None) is not None:   # the account is as read again, no one's choice
                     modified = True
                 if "original" not in r_data:
                     continue

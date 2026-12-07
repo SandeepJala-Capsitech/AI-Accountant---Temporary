@@ -1075,6 +1075,23 @@ def test_a_memory_made_after_a_year_closed_codes_it_once_reopened(store, acme):
     assert coded(store, acme, YEAR_1) == ([("7502", memory.id)], False)
 
 
+def test_a_person_coding_a_remembered_line_back_to_the_account_read_keeps_it_there(store, acme):
+    # Final review C2: a person's account was only known by its differing from what was read, so a line a memory codes
+    # (7502) that the person set back to the account the model read (7501) was taken by the memory again: "Just this
+    # line" closed with the line still on 7502.
+    from ledgersync import remembering
+    add_rows(store, acme, *troolis(date(2025, 6, 1)), bank_account="1200")
+    memory = troolis_memory(store, acme)
+    assert coded(store, acme, YEAR_1)[0] == [("7502", memory.id)]
+    [line] = ledger.change_row(store, acme, first_row_id(store, acme), RowPatch(account_code="7501")).transactions
+    assert (line.account_code, line.remembered_by, line.account_chosen) == ("7501", None, True)
+    assert "remembered" not in [i.code for i in line.issues]
+    assert remembering.offer(store, acme, line.id, "7501").current.id == memory.id   # "Update the memory, or just this line?"
+    # Revert gives it back to the memory.
+    [line] = ledger.change_row(store, acme, line.id, RowPatch(revert=True)).transactions
+    assert (line.account_code, line.remembered_by) == ("7502", memory.id)
+
+
 def test_forgetting_a_memory_asks_again_what_the_line_asks(store, acme):
     unclear = troolis(date(2025, 6, 1), account_code="9998")
     unclear[0] = unclear[0].model_copy(update={"issues": [Issue(code="account_unclear", severity="warning",

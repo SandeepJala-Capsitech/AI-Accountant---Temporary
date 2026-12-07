@@ -473,6 +473,9 @@ def change_row(store: MongoStore, client_id: int, row_id: int, patch: RowPatch) 
             values["vat_confirmed"] = patch.vat is not None and patch.vat > 0
         if "removed" in sent:
             values["excluded"] = False   # Put back: the row a person removed is in the books again
+        if "account_code" in sent:
+            # The person's account, even when it is the one read: a memory or a rule leaves it to them.
+            values["account_set"] = True
         store.patch_row(client_id, row_id, values)
     return _books().ledger_of(store, client_id, _year_of(store, client, row))
 

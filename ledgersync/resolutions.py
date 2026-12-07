@@ -798,6 +798,12 @@ def edit_as_told(store: MongoStore, records: AgentRecords, *, client_id: int, th
             wanted["apart_from"] = sorted({*tx.apart_from, *edit.not_same_as})
         patch = RowPatch(**wanted)
         sent = {k for k in wanted if getattr(patch, k) != getattr(tx, k)}
+        if "account_code" in wanted and "account_code" not in sent and tx.document_type == "statement":
+            # A memory or a rule may code the line otherwise than it was read (and stored): the account the person
+            # names is then a change of what the books show, and theirs from now on.
+            shown = books._matched(b, b.settings)[0][place[row_id]]
+            if shown.account_code != patch.account_code:
+                sent.add("account_code")
         if not sent:
             raise _Refused("The row already says that: nothing to change.")
         try:
@@ -808,6 +814,8 @@ def edit_as_told(store: MongoStore, records: AgentRecords, *, client_id: int, th
     except _Refused as refused:
         return _record(records, refusal, draft, status="refused", reason=str(refused))
     values = patch.model_dump(mode="json", include=sent)
+    if "account_code" in sent:
+        values["account_set"] = True   # the person's account, as ledger.change_row records it
     change = _Change(rule=draft["rule"], touched=[row_id], patches={row_id: values})
     # A key of its own: asked for again once made, the row already says so and nothing is changed (above); asked for
     # again after the row has moved on, it is a new change.

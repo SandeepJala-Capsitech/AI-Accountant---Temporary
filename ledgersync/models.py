@@ -323,8 +323,13 @@ class Transaction(BaseModel):
                                                    # could fairly be on
     presentation: list[Issue] = Field(default_factory=list)   # questions of presentation checks.normalise found:
                                                    # asked or left by the client's materiality (materiality.decide)
-    account_chosen: bool = False                   # a person changed the account from what was read (set as rows
-                                                   # load): a claim note doesn't recode it
+    account_chosen: bool = False                   # a person changed the account from what was read, or set it
+                                                   # (account_set; set as rows load): a claim note doesn't recode
+                                                   # it, nor does a memory
+    # A person set the row's account on a page or in the chat, even to the one it was read as (a line a memory codes
+    # shows the memory's account, so setting it back to the one read is a choice too). Kept on the stored row, set
+    # only by a person's change of the account (ledger.change_row, resolutions.edit_as_told); Revert clears it.
+    account_set: bool = False
     documented_by: Optional[Settlement] = None     # the document behind a row that books instead of it, with no
                                                    # VAT reclaimed: a claim line's bill for more than was claimed,
                                                    # or a bank line's receipt that prints no total (its subtotal)

@@ -213,6 +213,20 @@ test('a decision shows each changed field of each row, before and after, in word
   ])
 })
 
+test("a line the person set to the account it was read as says the account is now theirs", () => {
+  // A line a memory coded shows the memory's account; set back to the one read, the account stays the same but is the
+  // person's choice, which a memory leaves alone.
+  const d = {
+    ...decision('Changed as you asked'),
+    before: { '7': { account_code: '7600', account_set: false } },
+    after: { '7': { account_code: '7600', account_set: true } },
+  }
+  assert.deepEqual(changedFields(d), [
+    { row: 7, field: 'Account', before: '7600', after: '7600' },
+    { row: 7, field: 'Account kept as you chose', before: 'No', after: 'Yes' },
+  ])
+})
+
 test("a file's chip follows the steps that name it", () => {
   const steps = [
     { id: 'a', text: 'Read a.csv (12 rows)', state: 'done' as const, file: 'a.csv', rows: 12 },
