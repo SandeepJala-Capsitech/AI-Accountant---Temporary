@@ -137,6 +137,14 @@ class RememberOffer(BaseModel):
     current: Optional[MemoryView] = None           # the memory that codes the row now, or would but for a person
 
 
+class ClosedPeriod(BaseModel):
+    """A closed year as matching needs it: its days, and when it was closed, which says which of the client's
+    memories code its lines (those in force then: memory.in_force)."""
+    start: dt.date
+    end: dt.date
+    closed_at: str                                 # ISO
+
+
 class BusinessSettings(BaseModel):
     business_name: str = ""
     # The client's capitalisation threshold: equipment that costs less, net of the VAT reclaimed, is a cost, not an
@@ -172,9 +180,10 @@ class BusinessSettings(BaseModel):
     # The corporation tax, PAYE and VAT owed when the client's first year began, by account (its opening balances):
     # an HMRC payment of about that much pays it.
     taxes_owed_at_start: dict[str, Decimal] = Field(default_factory=dict)
-    memories: tuple[Memory, ...] = ()              # the client's coding memories that are not forgotten
-    closed_until: Optional[dt.date] = None         # the end of the client's last closed year: a row dated on or
-                                                   # before it is not recoded
+    # The client's coding memories, forgotten ones too: a closed year's lines are coded by those in force when it
+    # closed, an open year's by those not forgotten (memory.Memories).
+    memories: tuple[Memory, ...] = ()
+    closed_years: tuple[ClosedPeriod, ...] = ()    # the client's closed years, the first first
 
 
 class Settlement(BaseModel):
@@ -518,12 +527,9 @@ class ClientFields(BaseModel):
         return None if value == "" else value
 
 
-class ClosedYear(BaseModel):
+class ClosedYear(ClosedPeriod):
     """A year the accountant closed: locked until reopened, and its balances at its end by account, signed with
-    debits positive, which the next year opens with."""
-    start: dt.date
-    end: dt.date
-    closed_at: str
+    debits positive, which the next year opens with. closed_at is when its books were read to close it."""
     closing: dict[str, Decimal]
     # "document_rules" once the year was closed with the document rules applied; None for a year closed before
     # them, which is still worked out without them (closed is closed).

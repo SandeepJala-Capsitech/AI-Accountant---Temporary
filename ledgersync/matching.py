@@ -1254,15 +1254,18 @@ def _remembered(rows: list[Transaction], settings: BusinessSettings, paired: set
     payee is never pulls a real transfer out of its pair; and the cash a till client's summaries move from the till to
     the bank (till_takings) is left alone the same way, or its sales would be counted twice, as is a line that names
     one of the client's account numbers (named_account), its own record of where the money went. A line a person coded
-    stays as it is, as does one in a closed year or one not booked (a copy another statement already has). Nothing is
-    written to the row: once the memory is forgotten, the line is as read again."""
+    stays as it is, as does one not booked (a copy another statement already has). A closed year's lines are coded by
+    the memories in force when it closed, so it keeps its figures; an open year's by those not forgotten
+    (memory.Memories). Nothing is written to the row: once the memory is forgotten, the line is as read again."""
     out = list(rows)
+    if not settings.memories:
+        return out
+    remembering = memory.Memories(settings)
     for n, tx in enumerate(rows):
         if (n in paired or tx.document_type != "statement" or tx.account_chosen or not booked_line(tx)
-                or (settings.closed_until and tx.date and tx.date <= settings.closed_until)
                 or any(i.code in ("till_takings", "named_account") for i in tx.issues)):
             continue
-        found = memory.pick(settings.memories, tx)
+        found = remembering.pick(tx)
         if found is None:
             continue
         # The account is now the memory's, not the reader's: what the reader said of an account it couldn't find no

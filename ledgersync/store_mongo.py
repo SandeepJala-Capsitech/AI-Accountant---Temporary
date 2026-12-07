@@ -26,7 +26,7 @@ from . import memory as memory_rules
 from .errors import ChangedMeanwhile, ClientArchived, NotFound
 from .models import (BankAccount, Client, ClientFields, ClosedYear, Memory, MemoryDraft, OpeningBalances, Owner,
                      Transaction)
-from .rows import EDITABLE, OLD_TOTAL, WHOLE_DOCUMENT, StoredRow, now_iso, saved_form
+from .rows import EDITABLE, OLD_TOTAL, WHOLE_DOCUMENT, StoredRow, now_exact, now_iso, saved_form
 
 logger = logging.getLogger(__name__)
 
@@ -417,9 +417,9 @@ class MongoStore:
 
     def add_memory(self, client_id: int, draft: MemoryDraft) -> Memory:
         """Keeps what a person asked the client to remember: its payee normalised and its words lowercased, with the
-        next memory number and the time. When it replaces another memory, that one is forgotten in the same write.
-        NotFound for an unknown client."""
-        made_at = now_iso()
+        next memory number and the time, to the microsecond (rows.now_exact). When it replaces another memory, that
+        one is forgotten in the same write, at the same time. NotFound for an unknown client."""
+        made_at = now_exact()
         kept = Memory(**{**draft.model_dump(), "payee": memory_rules.payee_key(draft.payee),
                          "words": tuple(w.strip().lower() for w in draft.words),
                          "id": self._next_id("memory"), "made_at": made_at})
@@ -430,7 +430,7 @@ class MongoStore:
         res = self.db.clients.update_one({"id": client_id}, [{"$set": {
             "memories": {"$concatArrays": [{"$map": {"input": {"$ifNull": ["$memories", []]}, "as": "m", "in": old}},
                                            [new]]},
-            "updated_at": made_at, "revision": {"$add": [{"$ifNull": ["$revision", 0]}, 1]}}}])
+            "updated_at": now_iso(), "revision": {"$add": [{"$ifNull": ["$revision", 0]}, 1]}}}])
         self._wrote(client_id)
         if res.matched_count == 0:
             raise NotFound("This client was not found.")
@@ -439,10 +439,9 @@ class MongoStore:
     def forget_memory(self, client_id: int, memory_id: int) -> Memory:
         """Forgets a memory: it stays on the client, but is no longer applied. NotFound for an unknown memory or one
         forgotten already."""
-        now = now_iso()
         updated = self.db.clients.find_one_and_update(
             {"id": client_id, "memories": {"$elemMatch": {"id": memory_id, "forgotten_at": None}}},
-            {"$set": {"memories.$.forgotten_at": now, "updated_at": now}, "$inc": {"revision": 1}},
+            {"$set": {"memories.$.forgotten_at": now_exact(), "updated_at": now_iso()}, "$inc": {"revision": 1}},
             projection=_CLIENT_PROJECTION, return_document=ReturnDocument.AFTER)
         self._wrote(client_id)
         if not updated:

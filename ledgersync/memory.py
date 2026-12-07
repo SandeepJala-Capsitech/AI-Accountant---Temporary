@@ -1,10 +1,11 @@
 """A client's coding memory: the rules a person makes by correcting a line's account and saying "Always". What a rule
-matches, which rule wins when several do, and what can't be remembered. Pure functions: storing memories is the
-client's job and applying them is matching's."""
+matches, which rule wins when several do, which rules code a line of each year, and what can't be remembered. Pure
+functions: storing memories is the client's job and applying them is matching's."""
 from __future__ import annotations
 
+import datetime as dt
 import re
-from typing import Optional, Sequence
+from typing import Iterable, Optional, Sequence
 
 from . import accounts, payees
 from .errors import InvalidInput
@@ -68,10 +69,55 @@ def specificity(m: Memory) -> int:
     return (1 if m.payee else 0) + (2 if m.words else 0)
 
 
-def pick(memories: Sequence[Memory], tx: Transaction) -> Optional[Memory]:
+def pick(memories: Iterable[Memory], tx: Transaction) -> Optional[Memory]:
     """The memory that codes the line: of those that match, the most specific, and of those the newest."""
     found = [m for m in memories if matches(m, tx)]
     return max(found, key=lambda m: (specificity(m), m.made_at), default=None)
+
+
+def in_force(memories: Iterable[Memory], at: Optional[str] = None) -> tuple[Memory, ...]:
+    """The memories in force at the time at (ISO): made by then and not forgotten by then; with no time, those in
+    force now (not forgotten). A year closed at that time keeps them, so its figures don't move when a memory is made
+    or forgotten later (final review C1)."""
+    if at is None:
+        return tuple(m for m in memories if m.forgotten_at is None)
+    then = _moment(at)
+    return tuple(m for m in memories if _moment(m.made_at) <= then
+                 and (m.forgotten_at is None or _moment(m.forgotten_at) > then))
+
+
+def _moment(iso: str) -> dt.datetime:
+    """A time as kept (ISO), to compare: one written without its zone is taken as UTC, as the store writes times."""
+    moment = dt.datetime.fromisoformat(iso)
+    return moment if moment.tzinfo else moment.replace(tzinfo=dt.timezone.utc)
+
+
+class Memories:
+    """The client's memories as they code its lines (the settings' memories and closed years): a closed year's lines
+    by those in force when it closed, so it keeps its figures whatever is made or forgotten since; any other line's,
+    an undated one's too, by those in force now. Reopened, a year's lines are coded by those in force now. Each set is
+    worked out once."""
+
+    def __init__(self, settings: BusinessSettings):
+        self._settings = settings
+        self._sets: dict[Optional[str], tuple[Memory, ...]] = {}
+
+    def closed_at(self, day: Optional[dt.date]) -> Optional[str]:
+        """When the closed year holding the day was closed; None for a day of an open year, or no day."""
+        if day is None:
+            return None
+        return next((c.closed_at for c in self._settings.closed_years if c.start <= day <= c.end), None)
+
+    def on(self, day: Optional[dt.date]) -> tuple[Memory, ...]:
+        """The memories that code a line of that day."""
+        at = self.closed_at(day)
+        if at not in self._sets:
+            self._sets[at] = in_force(self._settings.memories, at)
+        return self._sets[at]
+
+    def pick(self, tx: Transaction) -> Optional[Memory]:
+        """The memory that codes the line, of those that code a line of its day (pick)."""
+        return pick(self.on(tx.date), tx)
 
 
 def describe(m: MemoryDraft) -> str:

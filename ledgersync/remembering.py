@@ -36,15 +36,15 @@ def summary(verb: str, m: Memory) -> str:
     return f"{verb}: {memory.describe(m)} → {_account_name(m.account_code)}"
 
 
-def _open(tx: Transaction, settings: BusinessSettings) -> bool:
-    """Whether the line is in an open year: dated after the client's last closed year, or not dated."""
-    return not (settings.closed_until and tx.date and tx.date <= settings.closed_until)
+def _open(tx: Transaction, kept: memory.Memories) -> bool:
+    """Whether the line is in an open year (or not dated): the one a memory made now codes."""
+    return kept.closed_at(tx.date) is None
 
 
-def _codable(tx: Transaction, settings: BusinessSettings) -> bool:
-    """Whether a memory could code the line, but for a person's choice: a booked bank or card line of an open year,
-    and not the cash a till client's summaries move to the bank (as matching._remembered)."""
-    return (tx.document_type == "statement" and matching.booked_line(tx) and _open(tx, settings)
+def _codable(tx: Transaction) -> bool:
+    """Whether a memory could code the line, but for a person's choice: a booked bank or card line, and not the cash
+    a till client's summaries move to the bank (as matching._remembered)."""
+    return (tx.document_type == "statement" and matching.booked_line(tx)
             and not any(i.code == "till_takings" for i in tx.issues))
 
 
@@ -53,15 +53,18 @@ def _persons(tx: Transaction) -> bool:
     return tx.account_chosen and tx.remembered_by is None
 
 
-def view(m: Memory, rows: Sequence[Transaction], settings: BusinessSettings) -> MemoryView:
+def view(m: Memory, rows: Sequence[Transaction], settings: BusinessSettings,
+         kept: Optional[memory.Memories] = None) -> MemoryView:
     """The memory as the list shows it, worked out over the rows (matched, with the client's memories): the lines it
-    codes, the client's other memories that match one of them, and, while it applies, the lines it matches that a
-    person coded to another account."""
+    codes, the client's other memories that match one of them and code a line of its year (a closed year's: those in
+    force when it closed, as matching has them), and, while it is in use, the lines it would code that a person coded
+    to another account. kept: the client's memories by year (memory.Memories), when the caller has them already."""
+    kept = kept or memory.Memories(settings)
     coded = [tx for tx in rows if tx.remembered_by == m.id]
-    overlaps = sorted({o.id for o in settings.memories if o.id != m.id for tx in coded if memory.matches(o, tx)})
+    overlaps = sorted({o.id for tx in coded for o in kept.on(tx.date) if o.id != m.id and memory.matches(o, tx)})
     overridden = 0 if m.forgotten_at else sum(
-        1 for tx in rows if _persons(tx) and _codable(tx, settings) and memory.matches(m, tx)
-        and tx.account_code != m.account_code)
+        1 for tx in rows if _persons(tx) and _codable(tx) and tx.account_code != m.account_code
+        and any(o.id == m.id for o in kept.on(tx.date)) and memory.matches(m, tx))
     return MemoryView(**m.model_dump(), description=memory.describe(m), account_name=_account_name(m.account_code),
                       lines=len(coded), overlaps=overlaps, overridden=overridden)
 
@@ -71,8 +74,9 @@ def views(store: MongoStore, client_id: int, year_start: dt.date) -> list[Memory
     apply first, then those forgotten, the newest first in each. NotFound for a client or a year that isn't there."""
     built = books.ledger(store, client_id, year_start)
     settings = ledger.settings_for(built.client)
-    kept = sorted(built.client.memories, key=lambda m: (m.forgotten_at is not None, -m.id))
-    return [view(m, built.transactions, settings) for m in kept]
+    kept = memory.Memories(settings)
+    listed = sorted(built.client.memories, key=lambda m: (m.forgotten_at is not None, -m.id))
+    return [view(m, built.transactions, settings, kept) for m in listed]
 
 
 def _choices(row: Transaction, rows: Sequence[Transaction], payee: str, account_code: str,
@@ -80,7 +84,8 @@ def _choices(row: Transaction, rows: Sequence[Transaction], payee: str, account_
     """The words of the row that tell its payee's open-year lines of its own direction apart (the memory made takes
     it; all the open-year lines of that direction, for a row with no payee): held by some of them but not all, and not the payee's own words or a statement's usual noise ("faster",
     "payment"). At most MAX_CHOICES, those more lines hold first: each a narrower rule that still codes the row."""
-    lines = [tx for tx in rows if tx.document_type == "statement" and matching.booked_line(tx) and _open(tx, settings)
+    kept = memory.Memories(settings)
+    lines = [tx for tx in rows if tx.document_type == "statement" and matching.booked_line(tx) and _open(tx, kept)
              and tx.direction == row.direction]
     if payee:
         plain = Memory(payee=payee, direction=row.direction, account_code=account_code, how="correction", id=_TRIED,
@@ -130,16 +135,22 @@ def offer(store: MongoStore, client_id: int, row_id: int, account_code: str,
         overlaps = [view(m, rows, settings) for m in settings.memories if m.id in taken]
     else:
         memory.check_account(account_code, settings)
-    current: Optional[Memory] = None
-    if row.remembered_by is not None:
-        current = next((m for m in settings.memories if m.id == row.remembered_by), None)
-    elif row.account_chosen and _codable(row, settings):   # a person just coded it otherwise
-        current = memory.pick(settings.memories, row)
     return RememberOffer(payee=payee, account_code=account_code, account_name=_account_name(account_code),
                          direction=row.direction,
                          words_choices=_choices(row, rows, key, account_code, settings), lines=lines,
                          overlaps=overlaps, refused=refused,
-                         current=view(current, rows, settings) if current else None)
+                         current=_current(row, rows, settings))
+
+
+def _current(row: Transaction, rows: Sequence[Transaction], settings: BusinessSettings) -> Optional[MemoryView]:
+    """The memory in use that codes the row, or, for an open-year line a person has just coded otherwise, would."""
+    in_use = memory.in_force(settings.memories)
+    current: Optional[Memory] = None
+    if row.remembered_by is not None:
+        current = next((m for m in in_use if m.id == row.remembered_by), None)
+    elif row.account_chosen and _codable(row) and _open(row, memory.Memories(settings)):
+        current = memory.pick(in_use, row)
+    return view(current, rows, settings) if current else None
 
 
 def make(store: MongoStore, client_id: int, draft: MemoryDraft) -> Memory:
@@ -151,7 +162,7 @@ def make(store: MongoStore, client_id: int, draft: MemoryDraft) -> Memory:
     draft = draft.model_copy(update={"words": words_of(draft.words)})
     settings = ledger.settings_for(client)
     memory.check(draft, settings)
-    if draft.replaces is not None and all(m.id != draft.replaces for m in settings.memories):
+    if draft.replaces is not None and all(m.id != draft.replaces for m in memory.in_force(settings.memories)):
         raise InvalidInput("The memory this one replaces was not found, or it is forgotten already.")
     return store.add_memory(client_id, draft)
 

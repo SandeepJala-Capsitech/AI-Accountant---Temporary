@@ -48,3 +48,10 @@ def saved_form(tx: Transaction) -> dict:
 
 def now_iso() -> str:
     return dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+
+
+def now_exact() -> str:
+    """The time now to the microsecond, for times compared with each other: when a memory was made or forgotten, and
+    when a year's books were read to close it (memory.in_force). To the second, a memory made in the second a year
+    closed couldn't be told to be in force when it closed or not."""
+    return dt.datetime.now(dt.timezone.utc).isoformat(timespec="microseconds")

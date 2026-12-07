@@ -97,7 +97,7 @@ from ledgersync.checks import booked, issue, normalise
 from ledgersync.evidence_rules import document_rule
 from ledgersync.matching import match
 from ledgersync.memory import payee_key
-from ledgersync.models import BusinessSettings, Direction, Issue, Memory, Transaction
+from ledgersync.models import BusinessSettings, ClosedPeriod, Direction, Issue, Memory, Transaction
 from ledgersync.posting import journal_for, trial_balance
 
 SETTINGS = BusinessSettings()
@@ -2964,13 +2964,34 @@ def test_a_memory_replaces_the_question_an_unmatched_transfer_raises():
     assert (net(tb, "2330"), net(tb, "9998")) == (Decimal("-1321.86"), 0)
 
 
-def test_a_line_in_a_closed_year_isnt_remembered():
-    closed = HELPER_SETTINGS.model_copy(update={"closed_until": dt.date(2025, 3, 31)})
-    settings = _remembering(_memory("7502", payee="TROOLI LTD"), settings=closed)
+def _closed(closed_at: str) -> BusinessSettings:
+    """The helper settings with the year to 31 Mar 2025 closed at closed_at."""
+    return HELPER_SETTINGS.model_copy(update={"closed_years": (
+        ClosedPeriod(start=dt.date(2024, 4, 1), end=dt.date(2025, 3, 31), closed_at=closed_at),)})
+
+
+def test_a_line_in_a_closed_year_isnt_remembered_by_a_memory_made_after_it_closed():
+    settings = _remembering(_memory("7502", payee="TROOLI LTD"), settings=_closed("2026-11-01T10:00:00+00:00"))
     ready = normalise_and_match([_trooli(date=dt.date(2025, 3, 10), document_ref="a"),
                                  _trooli(date=dt.date(2025, 3, 31), document_ref="b"),
                                  _trooli(date=dt.date(2025, 4, 1), document_ref="c")], settings)
     assert [(tx.account_code, tx.remembered_by) for tx in ready] == [("7501", None), ("7501", None), ("7502", 1)]
+
+
+def test_a_closed_years_lines_are_coded_by_the_memories_in_force_when_it_closed():
+    # Final review C1: a closed year keeps its figures, so its lines are coded as they were when it closed: by a
+    # memory made before it closed even once forgotten, and not by one made after.
+    kept = _memory("7502", payee="TROOLI LTD", id=1, made_at="2026-11-12T09:30:00+00:00").model_copy(
+        update={"forgotten_at": "2026-11-20T09:00:00+00:00"})
+    later = _memory("7504", payee="TROOLI LTD", id=2, made_at="2026-11-18T09:00:00+00:00")
+    settings = _remembering(kept, later, settings=_closed("2026-11-15T12:00:00+00:00"))
+    ready = normalise_and_match([_trooli(date=dt.date(2025, 3, 10), document_ref="closed"),
+                                 _trooli(date=dt.date(2025, 4, 1), document_ref="open")], settings)
+    assert [(tx.account_code, tx.remembered_by) for tx in ready] == [("7502", 1), ("7504", 2)]
+    # A memory forgotten before the year closed coded none of its lines when it closed.
+    gone = kept.model_copy(update={"forgotten_at": "2026-11-14T09:00:00+00:00"})
+    [closed] = normalise_and_match([_trooli(date=dt.date(2025, 3, 10))], _remembering(gone, settings=settings))
+    assert (closed.account_code, closed.remembered_by) == ("7501", None)
 
 
 def test_a_line_another_statement_already_has_keeps_its_note():

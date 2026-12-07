@@ -29,7 +29,7 @@ from .models import (Direction, VatFigures, BankCheck, BusinessSettings, Client,
                      SavedRow, StatementCheck, Transaction, TrialBalance, Upload, Year, YearSummary)
 from .money import ZERO, VatTreatment, to_money, vat_in_gross
 from .posting import journal_for, matched_rows, summarise
-from .rows import StoredRow, now_iso
+from .rows import StoredRow, now_exact
 from .statements import signed, check_statement
 from .store_mongo import MongoStore
 
@@ -925,7 +925,10 @@ def set_opening(store: MongoStore, client_id: int, opening: OpeningBalances) -> 
 
 def close(store: MongoStore, client_id: int, year_start: dt.date) -> Client:
     """Closes the year, after the ones before it, once its trial balance balances: it is locked until reopened,
-    and keeps the balances it closed with for the next year to open with."""
+    and keeps the balances it closed with for the next year to open with. It is stamped with the time its books are
+    read, to the microsecond: the memories in force then are those its balances are worked out with, and those its
+    lines are coded by from then on (memory.Memories)."""
+    closed_at = now_exact()
     b = _books(store, client_id)
     require_active(b.client)
     n = b.index(year_start)
@@ -955,7 +958,7 @@ def close(store: MongoStore, client_id: int, year_start: dt.date) -> Client:
                            f"tax {'is' if count == 1 else 'are'} still open: answer {'it' if count == 1 else 'them'} "
                            f"or accept the row{'' if count == 1 else 's'} before the year is closed. {open_facts[0]}"
                            f"{'' if count == 1 else f' (and {count - 1} more)'}")
-    return store.close_year(client_id, ClosedYear(start=year.start, end=year.end, closed_at=now_iso(),
+    return store.close_year(client_id, ClosedYear(start=year.start, end=year.end, closed_at=closed_at,
                                                   closing=_balances(tb),
                                                   rules=DOCUMENT_RULES, shares=list(_shares(b.client))))
 

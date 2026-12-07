@@ -1033,6 +1033,48 @@ def test_a_closed_year_keeps_its_figures_when_a_memory_is_made(store, acme):
     assert (net(reopened, "7501"), net(reopened, "7502")) == (0, D("35.00"))
 
 
+def coded(store, client_id, start):
+    """The year's lines as (account, the memory that coded it), and whether it has changed since it closed."""
+    built = books.ledger(store, client_id, start)
+    return [(r.account_code, r.remembered_by) for r in built.transactions], built.year.changed_since_closed
+
+
+def test_a_year_closed_with_a_memory_in_use_keeps_the_memorys_coding(store, acme):
+    # Final review C1: once a year closed, its lines were left to the model's coding, so a year closed with a memory
+    # in use showed other figures than it closed with, said it had changed since, and the next year opened from
+    # balances its own trial balance no longer gave.
+    from ledgersync import remembering
+    add_rows(store, acme, *troolis(date(2025, 6, 1)), *troolis(date(2026, 5, 1)), bank_account="1200")
+    memory = troolis_memory(store, acme)
+    assert coded(store, acme, YEAR_1) == ([("7502", memory.id)], False)
+    books.close(store, acme, YEAR_1)
+    assert coded(store, acme, YEAR_1) == ([("7502", memory.id)], False)
+    tb = books.trial_balance(store, acme, YEAR_1)
+    assert (net(tb, "7501"), net(tb, "7502")) == (0, D("35.00"))
+    [listed] = remembering.views(store, acme, YEAR_1)   # the closed year's list counts the line it codes
+    assert (listed.id, listed.lines) == (memory.id, 1)
+    # An offer counts the open years' lines only: the closed year's line stays as it closed.
+    [next_year] = books.ledger(store, acme, YEAR_2).transactions
+    found = remembering.offer(store, acme, next_year.id, "7504")
+    assert (found.lines, found.current.id) == (0, memory.id)
+    # Forgotten, it no longer codes the open year; the closed year keeps what it closed with.
+    store.forget_memory(acme, memory.id)
+    assert coded(store, acme, YEAR_1) == ([("7502", memory.id)], False)
+    assert coded(store, acme, YEAR_2)[0] == [("7501", None)]
+    # Reopened, the year is coded by the memories as they are now: none.
+    books.reopen(store, acme, YEAR_1)
+    assert coded(store, acme, YEAR_1)[0] == [("7501", None)]
+
+
+def test_a_memory_made_after_a_year_closed_codes_it_once_reopened(store, acme):
+    add_rows(store, acme, *troolis(date(2025, 6, 1)), bank_account="1200")
+    books.close(store, acme, YEAR_1)
+    memory = troolis_memory(store, acme)   # made straight after closing, in the same second
+    assert coded(store, acme, YEAR_1) == ([("7501", None)], False)
+    books.reopen(store, acme, YEAR_1)
+    assert coded(store, acme, YEAR_1) == ([("7502", memory.id)], False)
+
+
 def test_forgetting_a_memory_asks_again_what_the_line_asks(store, acme):
     unclear = troolis(date(2025, 6, 1), account_code="9998")
     unclear[0] = unclear[0].model_copy(update={"issues": [Issue(code="account_unclear", severity="warning",

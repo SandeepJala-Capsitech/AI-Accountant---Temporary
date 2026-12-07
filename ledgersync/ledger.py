@@ -15,8 +15,8 @@ from .accounts import (BANK_SLOTS, BY_CODE, CARDS, MAX_OWNERS, OWNER_WORDS, STAF
 from .checks import ACCEPTABLE, long_date
 from .payees import card_payment
 from .errors import ClientArchived, InvalidInput, NotFound, YearClosed
-from .models import (BankAccount, BusinessSettings, Client, ClientFields, ClientPatch, ClientSummary, Ledger, Owner,
-                     ManualUpload, RowPatch, Transaction)
+from .models import (BankAccount, BusinessSettings, Client, ClientFields, ClientPatch, ClientSummary, ClosedPeriod,
+                     Ledger, Owner, ManualUpload, RowPatch, Transaction)
 from .rows import WHOLE_DOCUMENT, StoredRow
 from .store_mongo import MongoStore
 from .years import year_bounds, year_index
@@ -29,9 +29,9 @@ def bank_codes(client: Client) -> tuple[str, ...]:
 
 def settings_for(client: Client) -> BusinessSettings:
     """How a client's rows are booked: its name (whose books), its VAT registration and kind of business, its bank
-    accounts and cards, their names and the account numbers those hold, its first year, the memories it has not
-    forgotten and the end of its last closed year. Its first current account is the default bank (its first account if
-    it has none)."""
+    accounts and cards, their names and the account numbers those hold, its first year, its memories (forgotten ones
+    too: a closed year's lines are coded by those in force when it closed) and its closed years' days and closing
+    times. Its first current account is the default bank (its first account if it has none)."""
     codes = bank_codes(client)
     first_year = year_bounds(client.first_year_end, 0)
     default = next((a.code for a in client.bank_accounts if a.kind == "current"), codes[0])
@@ -46,8 +46,9 @@ def settings_for(client: Client) -> BusinessSettings:
                             books_start=first_year[0], first_year_end=first_year[1],
                             capitalise_from=client.capitalise_from, nature_of_business=client.nature_of_business,
                             sic_code=client.sic_code, related_companies=tuple(client.related_companies),
-                            memories=tuple(m for m in client.memories if m.forgotten_at is None),
-                            closed_until=client.closed_years[-1].end if client.closed_years else None)
+                            memories=tuple(client.memories),
+                            closed_years=tuple(ClosedPeriod(start=c.start, end=c.end, closed_at=c.closed_at)
+                                               for c in client.closed_years))
 
 
 def bank_choices(client: Client, upload_bank: Optional[str] = None) -> tuple[str, ...]:
