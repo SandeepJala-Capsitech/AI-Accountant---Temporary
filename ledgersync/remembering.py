@@ -77,12 +77,14 @@ def views(store: MongoStore, client_id: int, year_start: dt.date) -> list[Memory
 
 def _choices(row: Transaction, rows: Sequence[Transaction], payee: str, account_code: str,
              settings: BusinessSettings) -> list[list[str]]:
-    """The words of the row that tell its payee's open-year lines apart (all the open-year lines, for a row with no
-    payee): held by some of them but not all, and not the payee's own words or a statement's usual noise ("faster",
+    """The words of the row that tell its payee's open-year lines of its own direction apart (the memory made takes
+    it; all the open-year lines of that direction, for a row with no payee): held by some of them but not all, and not the payee's own words or a statement's usual noise ("faster",
     "payment"). At most MAX_CHOICES, those more lines hold first: each a narrower rule that still codes the row."""
-    lines = [tx for tx in rows if tx.document_type == "statement" and matching.booked_line(tx) and _open(tx, settings)]
+    lines = [tx for tx in rows if tx.document_type == "statement" and matching.booked_line(tx) and _open(tx, settings)
+             and tx.direction == row.direction]
     if payee:
-        plain = Memory(payee=payee, account_code=account_code, how="correction", id=_TRIED, made_at=_NEWEST)
+        plain = Memory(payee=payee, direction=row.direction, account_code=account_code, how="correction", id=_TRIED,
+                       made_at=_NEWEST)
         lines = [tx for tx in lines if memory.matches(plain, tx)]
     own = memory.choice_words(row.description) - set(payee.split()) - matching._IGNORED
     held = Counter(w for tx in lines for w in memory.choice_words(tx.description) & own)
@@ -112,10 +114,8 @@ def offer(store: MongoStore, client_id: int, row_id: int, account_code: str,
     words = words_of(words)
     key = memory.payee_key(row.counterparty)
     payee = (row.counterparty or "").strip() if key else ""
-    shop = payees.sells_everything(payee) if payee else None
-    refused = (NO_PAYEE if not payee else
-               f"{shop} sells everything, so its lines can only be remembered with words that narrow them."
-               if shop and not words else None)
+    wide = memory.too_wide(payee) if payee else None
+    refused = NO_PAYEE if not payee else wide if wide and not words else None
     draft = MemoryDraft(payee=payee, words=words, direction=row.direction, account_code=account_code,
                         how="correction", from_row=row_id)
     lines, overlaps = 0, []

@@ -69,12 +69,22 @@ SELLS_EVERYTHING = {"amazon": "Amazon", "amazon marketplace": "Amazon Marketplac
                     "sainsburys": "Sainsbury's", "asda": "Asda", "morrisons": "Morrisons", "waitrose": "Waitrose",
                     "aldi": "Aldi", "lidl": "Lidl", "costco": "Costco", "argos": "Argos", "wilko": "Wilko",
                     "b m": "B&M", "home bargains": "Home Bargains", "poundland": "Poundland", "etsy": "Etsy",
-                    "aliexpress": "AliExpress", "temu": "Temu"}
+                    "aliexpress": "AliExpress", "temu": "Temu", "amznmktplace": "Amazon", "amznmktp": "Amazon"}
+
+# Payees paid for many different things whose lines read alike: the reader gives the VAT, PAYE and corporation tax
+# payments the same payee, so one account for all of them would book most of them wrongly.
+PAID_FOR_MANY_THINGS = {"hmrc": "HMRC", "hm revenue customs": "HMRC", "hm revenue and customs": "HMRC"}
 
 
 def sells_everything(*texts: Optional[str]) -> Optional[str]:
     """The shop that sells everything the payee (or description) names, as people name it; None for anyone else."""
     return _found(SELLS_EVERYTHING, *texts)
+
+
+def paid_for_many_things(*texts: Optional[str]) -> Optional[str]:
+    """The payee (or description) names one that is paid for many different things (HMRC), as people name it; None for
+    anyone else."""
+    return _found(PAID_FOR_MANY_THINGS, *texts)
 
 
 def processor(*texts: Optional[str]) -> Optional[str]:

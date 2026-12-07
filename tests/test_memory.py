@@ -121,3 +121,27 @@ def test_a_line_with_no_payee_matches_on_a_contiguous_run_of_whole_words():
     assert memory.matches(mem(payee="d smallman"), line(description="D SMALLMAN , FLAT 3 ROOF"))
     assert not memory.matches(mem(payee="d smallman"), line(description="MRS A D SMALL MAN"))
     assert not memory.matches(mem(payee="smallman d"), line(description="D SMALLMAN , FLAT 3 ROOF"))
+
+
+def test_a_payee_is_the_same_however_its_name_is_spaced():
+    assert memory.matches(mem(payee="Buy A Plan"), line(counterparty="BUYAPLAN"))
+    assert memory.matches(mem(payee="mcdonalds"), line(counterparty="MCDONALD S"))
+    assert memory.matches(mem(payee="mcdonald s"), line(description="MCDONALDS SEVENOAKS GOODS"))
+    assert memory.matches(mem(payee="buyaplan"), line(description="BUY A PLAN LONDON"))
+    assert not memory.matches(mem(payee="buy"), line(counterparty="BUYAPLAN"))      # still the whole name
+    assert not memory.matches(mem(payee="mcdonald"), line(description="MCDONALDS SEVENOAKS"))
+
+
+def test_hmrc_is_paid_for_many_things_so_its_memory_needs_words():
+    with pytest.raises(InvalidInput, match="HMRC is paid for many different things"):
+        memory.check(MemoryDraft(payee="HMRC", account_code="2320", how="correction"), BusinessSettings())
+    with pytest.raises(InvalidInput, match="HMRC"):
+        memory.check(MemoryDraft(payee="HMRC Shipley", account_code="2320", how="correction"), BusinessSettings())
+    memory.check(MemoryDraft(payee="HMRC", words=("shipley",), account_code="2320", how="correction"),
+                 BusinessSettings())
+
+
+def test_amazon_marketplace_spellings_are_amazon():
+    for spelling in ("AMZNMKTPLACE", "AMZN Mktp UK", "Amazon.co.uk*AB12", "AMZNMktplace"):
+        with pytest.raises(InvalidInput, match="Amazon"):
+            memory.check(MemoryDraft(payee=spelling, account_code="7500", how="correction"), BusinessSettings())

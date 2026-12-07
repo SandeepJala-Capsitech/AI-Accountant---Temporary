@@ -101,6 +101,23 @@ def test_the_offer_for_an_out_row_has_its_direction_and_leaves_the_payees_in_lin
     assert offer(client, cid, ids["r0"], "7502")["direction"] == "in"
 
 
+def test_the_words_offered_are_those_that_tell_the_rows_own_direction_apart(api):
+    client = api()
+    cid = add(client)
+    refund = line("r0", "07-02", "TROOLI LTD refund", "TROOLI LTD", direction="in")
+    ids = manual(client, cid, *[line(f"b{n}", f"0{n + 4}-02", "TROOLI LTD broadband", "TROOLI LTD") for n in range(3)],
+                 refund)
+    assert offer(client, cid, ids["b0"], "7502")["words_choices"] == []   # its out lines all read alike
+
+
+def test_the_offer_refuses_hmrc_without_words(api):
+    client = api()
+    cid = add(client)
+    ids = manual(client, cid, line("h0", "05-02", "Sent money to HMRC VAT", "HMRC"))
+    found = offer(client, cid, ids["h0"], "2320")
+    assert "HMRC is paid for many different things" in found["refused"]
+
+
 def test_the_offer_refuses_a_payee_rule_for_a_shop_that_sells_everything(api):
     client = api()
     cid = add(client)
