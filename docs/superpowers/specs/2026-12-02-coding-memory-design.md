@@ -91,7 +91,8 @@ Memory
                  its description
     words        optional: words the line's text must hold ("roof", "pay", "longcroft"), when a payee's lines are of
                  different kinds, or for a keyword rule with no payee; each must start a word of the line, so
-                 "longcroft" matches "Longcroft1301" and "LongcroftAppliance", and "pay" matches "PAYJUNE"
+                 "longcroft" matches "Longcroft1301" and "LongcroftAppliance", and "pay" matches "PAYJUNE"; no
+                 word of one letter, and a keyword rule needs one of 4 letters or digits or more (below)
     direction    "out", "in" or either
   account_code   where matching lines go
   made_by, made_at, from_row (the row it was made from, if any), how ("correction", "question", "chat", "by hand",
@@ -107,7 +108,8 @@ across payees.
 
 - **On every recalculation**, as the first overlay of `matching.match`, before the other recode rules: the client's
   memories reach matching through `BusinessSettings` (as related companies and the taxes owed do), loaded by
-  `books._Books.settings`. A matching bank or card line that no person has coded (`account_chosen` false) takes the
+  `books._Books.settings`. A matching bank or card line that no person has coded (`account_chosen` false; a person
+  who sets a line's account, even back to the one read, makes it theirs: `account_set`) takes the
   memory's account, is normalised again (its VAT follows the new account), and carries an info issue `remembered`
   naming the memory ("Coded as you said on 12 Nov 2026: TROOLI LTD → Telephone and Internet"). The line is then
   treated as chosen by a person for the rest of matching, so the HMRC, shares, VAT and transfer rules leave it alone.
@@ -131,7 +133,8 @@ Order, first wins:
 5. the model's coding, helped by the examples.
 
 When several of the client's memories match a line, the most specific wins: a payee rule with words, then a keyword
-rule, then a plain payee rule; between two of the same kind, the newest. So "lines mentioning LONGCROFT go to
+rule, then a plain payee rule; between two of the same kind, the newest (of two made in the same second, the one made
+last). So "lines mentioning LONGCROFT go to
 Inter-company Loans" beats "TRAVIS PERKINS goes to Repairs" on a TRAVIS PERKINS LONGCROFT line, and "D SMALLMAN lines
 mentioning ROOF go to the director's account" beats "D SMALLMAN goes to Sales". A new memory that would change lines
 another memory codes says so when it is made ("this also recodes 3 lines your LONGCROFT rule codes"), and the memory
@@ -140,8 +143,9 @@ list marks memories that overlap.
 `matching._one_sided_transfers` today recodes a line a person coded when the other statement shows the transfer,
 unlike the two transfer rules added on 1 Dec: it is brought into line, so a person's choice wins there too.
 
-Applies to open years only: a closed year keeps its figures; reopening it applies the client's memories as they are
-then (as the document rules already do).
+A closed year keeps its figures: its lines are coded by the memories in force when it closed (made by then and not
+forgotten by then), whatever is made or forgotten since; an open year's by the memories in use. Reopening a year
+applies the client's memories as they are then (as the document rules already do).
 
 ### 3. What can't be remembered
 
@@ -150,6 +154,9 @@ then (as the document rules already do).
 - A payee that sells everything (Amazon, eBay, PayPal, supermarkets, Costco, Argos: a list in `payees`), unless the
   rule has words that narrow it: the user's ruling of 1 Dec keeps asking for these.
 - A payee rule the model's payee can't anchor (no counterparty on the row): it is offered as a keyword rule instead.
+- A word of one letter, which starts a word of nearly every line; and a keyword rule with no word of 4 letters or
+  digits or more ("dd", "fp", "ref" start words of lines of every kind, from every payee). Beside a payee, "pay" is
+  fine.
 
 ### 4. Making a memory
 
@@ -164,7 +171,8 @@ Only on a person's word, never on the model's or the AI review's own judgement.
   Always / Just this once.
 - **In the chat**: when the person says "always" or "from now on", the agent makes the memory (a new tool,
   `remember_coding`); it never makes one unasked. Its prompt says so.
-- **By hand** on the client's memory list: payee or keyword rules.
+- **By hand** on the client's memory list: payee or keyword rules. Save first says what the memory would do (the
+  open-year lines it recodes and the memories it takes them from); a second press keeps it.
 - **From last year's working papers** (phase 3): an uploaded working sheet with an accounts-head column proposes one
   memory per payee and head, listed for a person to accept or drop, never applied before that.
 
@@ -194,7 +202,8 @@ Each of these is a change in the log (`memory_made`, actor `user`), so the upkee
 
 ### 7. Growth
 
-- **More clients**: the overlay is a lookup per line (by normalised payee); the hints a query with an index, cacheable.
+- **More clients**: the overlay is a lookup per line (by normalised payee: `memory.Index`; 330 memories on 7,800 lines
+  take 0.2 seconds, where trying each memory on each line took 8.7); the hints a query with an index, cacheable.
 - **More firms**: every memory carries the firm; hints never cross it.
 - **Other documents**: the match is on the payee and words, so receipts and invoices can use it later (a supplier's
   usual account), and VAT treatment can be added to a memory as a second action.

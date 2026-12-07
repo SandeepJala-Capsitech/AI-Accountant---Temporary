@@ -54,7 +54,8 @@ export default function MemoryForm({ changing, onSaved, onCancel }: {
           aria-label={changing ? `Change ${changing.description}` : 'Add a memory'}>
       <label>
         <span>Payee (optional)</span>
-        <input className="input" value={payee} onChange={e => edit(setPayee)(e.target.value)} placeholder="e.g. TROOLI" />
+        <input className="input" value={payee} onChange={e => edit(setPayee)(e.target.value)}
+               placeholder="e.g. TROOLI" />
       </label>
       <label>
         <span>Words (optional)</span>

@@ -186,7 +186,8 @@ test('a memory made by hand says what it would recode before it is saved', () =>
 })
 
 test('the preview is asked for with the draft: its payee, words, direction and the memory it replaces, if any', () => {
-  assert.deepEqual([...new URLSearchParams(previewQuery(handDraft('TROOLI LTD', 'broadband, fibre', '7502', 9, 'out')))],
+  const changing = handDraft('TROOLI LTD', 'broadband, fibre', '7502', 9, 'out')
+  assert.deepEqual([...new URLSearchParams(previewQuery(changing))],
                    [['account_code', '7502'], ['payee', 'TROOLI LTD'], ['words', 'broadband'], ['words', 'fibre'],
                     ['direction', 'out'], ['replaces', '9']])
   assert.deepEqual([...new URLSearchParams(previewQuery(handDraft('', 'longcroft', '2330')))],

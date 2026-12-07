@@ -1086,7 +1086,8 @@ def test_a_person_coding_a_remembered_line_back_to_the_account_read_keeps_it_the
     [line] = ledger.change_row(store, acme, first_row_id(store, acme), RowPatch(account_code="7501")).transactions
     assert (line.account_code, line.remembered_by, line.account_chosen) == ("7501", None, True)
     assert "remembered" not in [i.code for i in line.issues]
-    assert remembering.offer(store, acme, line.id, "7501").current.id == memory.id   # "Update the memory, or just this line?"
+    # The page asks "Update the memory, or just this line?"
+    assert remembering.offer(store, acme, line.id, "7501").current.id == memory.id
     # Revert gives it back to the memory.
     [line] = ledger.change_row(store, acme, line.id, RowPatch(revert=True)).transactions
     assert (line.account_code, line.remembered_by) == ("7502", memory.id)

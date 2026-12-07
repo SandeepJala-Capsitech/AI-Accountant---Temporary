@@ -147,9 +147,12 @@ points out a director's loan the director owes the company (s455).
   wording. Words narrow a rule and match from the start of a word ("longcroft" matches "Longcroft1301"); the most
   specific memory wins (payee and words, then words, then payee), then the newest. A memory made from a line takes
   that line's direction. It is refused for the client's own banks and cards, Suspense, owner accounts the business
-  type can't use, and a payee paid for many things (Amazon, Tesco and the like, HMRC) unless it has words. Memories
-  code the lines on every recalculation, after a person's own choice and after the transfers both statements show,
-  and before the other rules (HMRC, shares, VAT, unmatched transfers) and the model, in open years only. Nothing is
+  type can't use, and a payee paid for many things (Amazon, Tesco and the like, HMRC) unless it has words; a word of
+  one letter is refused, and a memory on words alone needs one of 4 letters or digits or more. One made by hand says
+  how many lines it would recode before it is saved. Memories code the lines on every recalculation, after a person's
+  own choice (a person who sets a line's account, even back to the one read, keeps it) and after the transfers both
+  statements show, and before the other rules (HMRC, shares, VAT, unmatched transfers) and the model. A closed year's
+  lines are coded by the memories in force when it closed, so it keeps its figures. Nothing is
   written to the row, so forgetting a memory puts its lines back. A remembered line says "Coded as you said on
   12 Nov 2026: TROOLI → Telephone and Internet" and offers "Forget this"; what comes before the arrow describes what
   the memory matches, so it names the words too ("TROOLI mentioning roof", "lines mentioning longcroft").
