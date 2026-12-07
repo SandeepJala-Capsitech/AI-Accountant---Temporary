@@ -235,6 +235,7 @@ export interface RememberOffer {
   payee: string              // as written on the row; '' when it names none
   account_code: string
   account_name: string
+  direction: 'in' | 'out' | null   // the row's: the memory made from it takes it
   words_choices: string[][]  // words that tell the payee's lines apart, for a narrower rule; [] when they read alike
   lines: number              // the client's other open-year lines it would recode
   overlaps: MemoryView[]     // the memories whose lines it would take; each one's lines is its own total

@@ -95,8 +95,11 @@ def offer(store: MongoStore, client_id: int, row_id: int, account_code: str,
     """What "Always" would do for the row coded to account_code, with words to narrow the rule: a memory for the
     row's payee (or, for a row that names none, a rule on the words alone), tried on all the client's rows. Its lines
     are the client's other open-year lines it would recode: those it would code (not a person's, a transfer both
-    statements show, or a till's cash) that aren't on that account already. NotFound for an unknown client or row;
-    InvalidInput for a row that isn't a bank or card line, or an account or words that can't be remembered."""
+    statements show, or a till's cash) that aren't on that account already. The memory takes the row's direction: a
+    payee that both pays and charges the client (a bank's interest and its fees, Stripe, PayPal, HMRC) would
+    otherwise have one booked as the other with no question; a supplier's refund is left to the reader's coding.
+    NotFound for an unknown client or row; InvalidInput for a row that isn't a bank or card line, or an account or
+    words that can't be remembered."""
     b = books._books(store, client_id)
     k = next((n for n, row in enumerate(b.stored) if row.id == row_id), None)
     if k is None:
@@ -113,7 +116,8 @@ def offer(store: MongoStore, client_id: int, row_id: int, account_code: str,
     refused = (NO_PAYEE if not payee else
                f"{shop} sells everything, so its lines can only be remembered with words that narrow them."
                if shop and not words else None)
-    draft = MemoryDraft(payee=payee, words=words, account_code=account_code, how="correction", from_row=row_id)
+    draft = MemoryDraft(payee=payee, words=words, direction=row.direction, account_code=account_code,
+                        how="correction", from_row=row_id)
     lines, overlaps = 0, []
     if words or refused is None:   # a rule can be made: a payee rule, or one on the words alone
         memory.check(draft, settings)
@@ -132,6 +136,7 @@ def offer(store: MongoStore, client_id: int, row_id: int, account_code: str,
     elif row.account_chosen and _codable(row, settings):   # a person just coded it otherwise
         current = memory.pick(settings.memories, row)
     return RememberOffer(payee=payee, account_code=account_code, account_name=_account_name(account_code),
+                         direction=row.direction,
                          words_choices=_choices(row, rows, key, account_code, settings), lines=lines,
                          overlaps=overlaps, refused=refused,
                          current=view(current, rows, settings) if current else None)
@@ -193,8 +198,8 @@ def remember_in_chat(store: MongoStore, records, client_id: int, row_id: int, ac
                             "person: update the memory to the new account, or change just this line? To update it, "
                             f"call again with replaces={current.id}; for just this line, use edit_row."}
         made = make(store, client_id, MemoryDraft(
-            payee=found.payee, words=words, account_code=account_code, how="chat", made_by="user", from_row=row_id,
-            replaces=replaces))
+            payee=found.payee, words=words, direction=found.direction, account_code=account_code, how="chat",
+            made_by="user", from_row=row_id, replaces=replaces))
     except InvalidInput as e:
         return {"status": "refused", "why": str(e)}
     records.add_change(ChangeDraft(client_id=client_id, year_start=None, actor="user", kind="memory_made",

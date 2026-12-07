@@ -9,7 +9,7 @@ import {
 
 const offer = (change: Partial<RememberOffer> = {}): RememberOffer => ({
   payee: 'TROOLI LTD', account_code: '7502', account_name: 'Telephone and Internet', words_choices: [], lines: 4,
-  overlaps: [], refused: null, current: null, ...change,
+  overlaps: [], refused: null, current: null, direction: 'out', ...change,
 })
 
 const view = (change: Partial<MemoryView> = {}): MemoryView => ({
@@ -54,14 +54,15 @@ test('a line a memory codes, coded to another account, asks whether to update th
                'Stationery, or just this line?')
 })
 
-test('the memory made from an offer: its payee as written, the words chosen, either direction, no maker', () => {
+test('the memory made from an offer: its payee as written, the words chosen, the row’s direction, no maker', () => {
   const draft = draftFrom(offer(), 12, 'correction', [])
-  assert.deepEqual(draft, { payee: 'TROOLI LTD', words: [], direction: null, account_code: '7502', how: 'correction',
+  assert.deepEqual(draft, { payee: 'TROOLI LTD', words: [], direction: 'out', account_code: '7502', how: 'correction',
                             from_row: 12 })
   assert.ok(!('made_by' in draft))   // the server names who made it
   assert.deepEqual(draftFrom(offer({ payee: 'D SMALLMAN' }), 7, 'question', ['roof']),
-                   { payee: 'D SMALLMAN', words: ['roof'], direction: null, account_code: '7502', how: 'question',
+                   { payee: 'D SMALLMAN', words: ['roof'], direction: 'out', account_code: '7502', how: 'question',
                      from_row: 7 })
+  assert.equal(draftFrom(offer({ direction: 'in' }), 7, 'correction', []).direction, 'in')
   assert.equal(draftFrom(offer({ payee: '' }), 7, 'correction', ['longcroft']).payee, '')
 })
 

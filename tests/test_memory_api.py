@@ -90,6 +90,17 @@ def test_the_offer_counts_the_lines_a_memory_would_recode(api):
     assert found["words_choices"] == []   # its lines read alike
 
 
+def test_the_offer_for_an_out_row_has_its_direction_and_leaves_the_payees_in_lines(api):
+    client = api()
+    cid = add(client)
+    refund = line("r0", "07-02", "TROOLI LTD refund", "TROOLI LTD", direction="in")
+    ids = manual(client, cid, *[trooli(n) for n in range(3)], refund)
+    found = offer(client, cid, ids["t0"], "7502")
+    assert found["direction"] == "out"
+    assert found["lines"] == 2   # the two other out lines, not the refund
+    assert offer(client, cid, ids["r0"], "7502")["direction"] == "in"
+
+
 def test_the_offer_refuses_a_payee_rule_for_a_shop_that_sells_everything(api):
     client = api()
     cid = add(client)

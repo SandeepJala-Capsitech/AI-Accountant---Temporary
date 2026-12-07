@@ -1202,6 +1202,7 @@ def test_the_agent_remembers_a_coding_the_person_says_to_always_use(mongo_store,
 
     [made] = mongo_store.get_client(acme).memories
     assert (made.how, made.made_by, made.account_code, made.from_row) == ("chat", "user", "7502", first)
+    assert made.direction == "out"   # the row's direction
     result = json.loads(answered(model, 1)[0].content)
     assert result["status"] == "remembered" and "1 other line" in result["note"]
     [change] = [c for c in deps.records.changes(acme) if c.kind == "memory_made"]

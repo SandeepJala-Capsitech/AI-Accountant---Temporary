@@ -128,6 +128,8 @@ class RememberOffer(BaseModel):
     payee: str                                     # as written on the row; "" when it names none
     account_code: str
     account_name: str
+    direction: Optional[Direction] = None          # the row's: the memory made from it takes it (a payee that both
+                                                   # pays and charges the client has each way coded apart)
     words_choices: list[list[str]] = Field(default_factory=list)   # [["roof"]]: empty when its lines read alike
     lines: int = 0                                 # the client's other open-year lines the memory would recode
     overlaps: list[MemoryView] = Field(default_factory=list)

@@ -1,7 +1,8 @@
 """The learning test for coding memories, on the accountants' workbooks (saved data only, no model calls).
 
 For each company, the lines of its first months where the app coded differently from the accountant are taken as if
-a person had corrected them with "Always": one payee memory to the accountant's account, or payee + words memories
+a person had corrected them with "Always" (a memory takes its line's direction, so a payee's receipts and payments
+are learned apart): one payee memory to the accountant's account, or payee + words memories
 when the payee's lines go to different accounts by wording. The later months are then scored with and without the
 memories. Input: eval/private/workbooks/<slug>/{client.json, scored_lines.json}.
 
@@ -67,20 +68,20 @@ def _transaction(line: dict) -> Transaction:
 
 
 def _drafts(first: list[dict]) -> list[MemoryDraft]:
-    by_payee: dict[str, list[dict]] = {}
+    by_payee: dict[tuple[str, str], list[dict]] = {}
     for line in first:
         key = memory.payee_key(line.get("counterparty"))
         if key:
-            by_payee.setdefault(key, []).append(line)
+            by_payee.setdefault((key, _transaction(line).direction), []).append(line)
     drafts = []
-    for key, lines in by_payee.items():
+    for (key, direction), lines in by_payee.items():
         wrong = [x for x in lines if x["coded"] != x["expected"]]
         if not wrong:
             continue
         accounts = {x["expected"] for x in lines}
         if len(accounts) == 1:
             account = Counter(x["expected"] for x in wrong).most_common(1)[0][0]
-            drafts.append(MemoryDraft(payee=key, account_code=account, how="imported"))
+            drafts.append(MemoryDraft(payee=key, direction=direction, account_code=account, how="imported"))
             continue
         payee_words = set(key.split())
         for account in sorted({x["expected"] for x in wrong}):
@@ -89,8 +90,8 @@ def _drafts(first: list[dict]) -> list[MemoryDraft]:
             words = set.intersection(*map(set, mine)) - set().union(*others)
             if words:
                 picked = tuple(sorted(sorted(words), key=len, reverse=True)[:2])
-                drafts.append(MemoryDraft(payee=key, words=tuple(sorted(picked)), account_code=account,
-                                          how="imported"))
+                drafts.append(MemoryDraft(payee=key, words=tuple(sorted(picked)), direction=direction,
+                                          account_code=account, how="imported"))
     return drafts
 
 

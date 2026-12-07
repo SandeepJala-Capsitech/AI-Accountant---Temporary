@@ -60,3 +60,11 @@ def test_a_payee_coded_two_ways_gets_memories_by_words():
              line("13/09/2023", "D SMALLMAN", "7200", "7501", description="D SMALLMAN van wash")]
     r = learn(lines, START, SETTINGS)
     assert r.memories == 2 and r.fixed == 2 and r.worse == 0 and r.after == 1.0
+
+
+def test_a_memory_takes_the_direction_of_the_line_it_comes_from():
+    refund = line("12/09/2023", "TROOLI", "7501", "7501")
+    refund.update(paid_out="", paid_in="10.00")
+    lines = [line("10/04/2023", "TROOLI", "7502", "7501"), line("12/09/2023", "TROOLI", "7502", "7501"), refund]
+    r = learn(lines, START, SETTINGS)
+    assert (r.memories, r.fixed, r.worse, r.changed) == (1, 1, 0, 1)

@@ -39,10 +39,11 @@ export const updatedText = (current: MemoryView, account: string) =>
 // the new memory would take, so none is given.
 export const overlapText = (other: MemoryView) => `Also matched by: ${other.description} → ${other.account_name}`
 
-// The memory Always makes: the row's payee as written (the server normalises it), the words chosen, in either
-// direction, since a payee's refunds are coded where its charges go.
+// The memory Always makes: the row's payee as written (the server normalises it), the words chosen, in the
+// direction of the row, since a payee that both pays and charges the client (a bank's interest and fees, Stripe,
+// HMRC) would otherwise have one booked as the other.
 export const draftFrom = (offer: RememberOffer, rowId: number, how: 'correction' | 'question', words: string[]): MemoryDraft =>
-  ({ payee: offer.payee, words, direction: null, account_code: offer.account_code, how, from_row: rowId })
+  ({ payee: offer.payee, words, direction: offer.direction, account_code: offer.account_code, how, from_row: rowId })
 
 // Update the memory: it matches what it did, codes to the account the person chose, and takes the old one's place.
 export const updateDraft = (current: MemoryView, offer: RememberOffer, rowId: number,
