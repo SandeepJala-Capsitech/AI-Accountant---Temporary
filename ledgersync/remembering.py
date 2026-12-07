@@ -97,6 +97,31 @@ def _choices(row: Transaction, rows: Sequence[Transaction], payee: str, account_
     return [[w] for w in ranked[:MAX_CHOICES]]
 
 
+def _place(b: books._Books, row_id: int) -> int:
+    """The row's place among the client's rows. NotFound for a row the client hasn't."""
+    k = next((n for n, row in enumerate(b.stored) if row.id == row_id), None)
+    if k is None:
+        raise NotFound("That row was not found.")
+    return k
+
+
+def _trial(b: books._Books, settings: BusinessSettings, rows: Sequence[Transaction], draft: MemoryDraft,
+           keep: Optional[int] = None) -> tuple[list[int], list[MemoryView]]:
+    """What the memory drafted would do once kept, tried on all the client's rows (rows: as they are matched now): the
+    places of the open-year lines it would recode, those it would code (not a person's, a transfer both statements
+    show, or a till's cash) that aren't on its account already, but for keep (the row it is made from); and the
+    memories in use whose lines those are now. The memory it replaces, if any, is tried as forgotten. A closed year's
+    lines keep the memories they closed with, so it recodes none of them."""
+    tried = Memory(**{**draft.model_dump(), "payee": memory.payee_key(draft.payee), "id": _TRIED, "made_at": _NEWEST})
+    others = tuple(m.model_copy(update={"forgotten_at": _NEWEST}) if m.id == draft.replaces and m.forgotten_at is None
+                   else m for m in settings.memories)
+    after, _ = books._matched(b, settings.model_copy(update={"memories": (*others, tried)}))
+    recoded = [n for n, tx in enumerate(after)
+               if n != keep and tx.remembered_by == _TRIED and rows[n].account_code != draft.account_code]
+    taken = {rows[n].remembered_by for n in recoded} - {None, draft.replaces}
+    return recoded, [view(m, rows, settings) for m in settings.memories if m.id in taken]
+
+
 def offer(store: MongoStore, client_id: int, row_id: int, account_code: str,
           words: tuple[str, ...] = ()) -> RememberOffer:
     """What "Always" would do for the row coded to account_code, with words to narrow the rule: a memory for the
@@ -108,9 +133,7 @@ def offer(store: MongoStore, client_id: int, row_id: int, account_code: str,
     NotFound for an unknown client or row; InvalidInput for a row that isn't a bank or card line, or an account or
     words that can't be remembered."""
     b = books._books(store, client_id)
-    k = next((n for n, row in enumerate(b.stored) if row.id == row_id), None)
-    if k is None:
-        raise NotFound("That row was not found.")
+    k = _place(b, row_id)
     settings = b.settings
     rows, _ = books._matched(b, settings)
     row = rows[k]
@@ -126,13 +149,8 @@ def offer(store: MongoStore, client_id: int, row_id: int, account_code: str,
     lines, overlaps = 0, []
     if words or refused is None:   # a rule can be made: a payee rule, or one on the words alone
         memory.check(draft, settings)
-        tried = Memory(**{**draft.model_dump(), "payee": key if payee else "", "id": _TRIED, "made_at": _NEWEST})
-        after, _ = books._matched(b, settings.model_copy(update={"memories": (*settings.memories, tried)}))
-        recoded = [n for n, tx in enumerate(after)
-                   if n != k and tx.remembered_by == _TRIED and rows[n].account_code != account_code]
+        recoded, overlaps = _trial(b, settings, rows, draft, keep=k)
         lines = len(recoded)
-        taken = {rows[n].remembered_by for n in recoded}
-        overlaps = [view(m, rows, settings) for m in settings.memories if m.id in taken]
     else:
         memory.check_account(account_code, settings)
     return RememberOffer(payee=payee, account_code=account_code, account_name=_account_name(account_code),
@@ -184,37 +202,63 @@ def _lines(n: int) -> str:
     return f"{n} other line{'' if n == 1 else 's'}"
 
 
+def _update(store: MongoStore, client_id: int, row_id: int, account_code: str, words: tuple[str, ...],
+            replaces: int) -> tuple[MemoryDraft, int]:
+    """The memory the chat makes when the person says to update the one that codes the row (replaces) to
+    account_code, as the pages' Update the memory makes it: it matches what that one matched, its payee, words and
+    direction, with the person's own words in place of its words only when they give some; and how many of the
+    client's other open-year lines it would recode. Built from the row instead, a narrow memory ("D SMALLMAN
+    mentioning roof") would become a wide one (final review I1). InvalidInput when replaces isn't the memory in use
+    that codes the row, or the memory can't be remembered."""
+    b = books._books(store, client_id)
+    k = _place(b, row_id)
+    settings = b.settings
+    rows, _ = books._matched(b, settings)
+    current = _current(rows[k], rows, settings)
+    if current is None or current.id != replaces:
+        raise InvalidInput("Only the memory that codes this line can be replaced, and none with that number does.")
+    draft = MemoryDraft(payee=current.payee, words=words or current.words, direction=current.direction,
+                        account_code=account_code, how="chat", made_by="user", from_row=row_id, replaces=replaces)
+    memory.check(draft, settings)
+    recoded, _ = _trial(b, settings, rows, draft, keep=k)
+    return draft, len(recoded)
+
+
 def remember_in_chat(store: MongoStore, records, client_id: int, row_id: int, account_code: str,
                      words: Iterable[str] = (), replaces: Optional[int] = None, reason: str = "") -> dict:
     """What the chat does when the person says a coding should always hold: offers the rule, makes it, and records
     the change as the person's, in the chat (the turn settles the books itself afterwards). Gives the result as the
     model is told it: status "remembered" (with a note saying what it will recode), "ask" (the row is coded by a memory
     for another account, so the person decides between updating it and changing just this line; nothing is made until
-    called again with replaces), or "refused" (why, in a sentence). Nothing is made unless it is remembered."""
+    called again with replaces), or "refused" (why, in a sentence). With replaces, the memory that codes the row is
+    updated: the new one matches what it matched (_update). Nothing is made unless it is remembered."""
     words = words_of(words)
     try:
-        found = offer(store, client_id, row_id, account_code, words)
-        if found.refused and not words:
-            return {"status": "refused", "why": found.refused}
-        current = found.current
-        if replaces is not None and (current is None or current.id != replaces):
-            return {"status": "refused", "why": "Only the memory that codes this line can be replaced, and none "
-                                                "with that number does."}
-        if current and current.account_code == account_code and replaces is None:
-            return {"status": "refused", "why": f"{memory.describe(current)} already codes this line to "
-                                                f"{found.account_name}."}
-        if current and current.account_code != account_code and replaces is None:
-            return {"status": "ask", "memory_id": current.id,
-                    "note": f"{memory.describe(current)} already codes this line to {current.account_name}. Ask the "
-                            "person: update the memory to the new account, or change just this line? To update it, "
-                            f"call again with replaces={current.id}; for just this line, use edit_row."}
-        made = make(store, client_id, MemoryDraft(
-            payee=found.payee, words=words, direction=found.direction, account_code=account_code, how="chat",
-            made_by="user", from_row=row_id, replaces=replaces))
+        if replaces is None:
+            found = offer(store, client_id, row_id, account_code, words)
+            if found.refused and not words:
+                return {"status": "refused", "why": found.refused}
+            current = found.current
+            if current and current.account_code == account_code:
+                return {"status": "refused", "why": f"{memory.describe(current)} already codes this line to "
+                                                    f"{found.account_name}."}
+            if current:
+                return {"status": "ask", "memory_id": current.id,
+                        "note": f"{memory.describe(current)} already codes this line to {current.account_name}. Ask "
+                                "the person: update the memory to the new account, or change just this line? To "
+                                f"update it, call again with replaces={current.id}; for just this line, use "
+                                "edit_row."}
+            draft = MemoryDraft(payee=found.payee, words=words, direction=found.direction, account_code=account_code,
+                                how="chat", made_by="user", from_row=row_id)
+            lines = found.lines
+        else:
+            draft, lines = _update(store, client_id, row_id, account_code, words, replaces)
+        made = make(store, client_id, draft)
     except InvalidInput as e:
         return {"status": "refused", "why": str(e)}
     records.add_change(ChangeDraft(client_id=client_id, year_start=None, actor="user", kind="memory_made",
                                    row_ids=[row_id], in_chat=True, summary=_logged(made, reason)))
     return {"status": "remembered", "memory_id": made.id, "summary": summary("Remembered", made),
-            "note": f"Remembered. It will recode {_lines(found.lines)} of this client's open years "
-                    f"to {found.account_name}." + (f" It takes the place of memory {replaces}." if replaces else "")}
+            "note": f"Remembered. It will recode {_lines(lines)} of this client's open years "
+                    f"to {_account_name(account_code)}." + (f" It takes the place of memory {replaces}." if replaces
+                                                             else "")}

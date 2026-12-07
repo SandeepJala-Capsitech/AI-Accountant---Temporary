@@ -1300,6 +1300,37 @@ def test_just_this_line_in_the_chat_keeps_a_remembered_line_on_the_account_it_wa
 
 
 @pytest.mark.mongo
+def test_updating_a_memory_in_the_chat_keeps_what_it_matches(mongo_store, deps, acme):
+    # Final review I1: the chat's update was built from the row, so "D SMALLMAN mentioning roof" to 2250, updated to
+    # 2330 with no words, became a memory for all of D SMALLMAN's lines and moved the sale (not roof) from 4000 too.
+    from ledgersync import books
+    line = dict(date=dt.date(2026, 10, 1), direction="in", gross=Decimal("500.00"), account_code="4000",
+                counterparty="D SMALLMAN", document_type="statement")
+    add_rows(mongo_store, acme, row(**line, description="D SMALLMAN , FLAT 3 ROOF"),
+             row(**line, description="D SMALLMAN , FLAT 3 RENT"), year_start=YEAR)
+    roof, sale = (r.id for r in mongo_store.rows(acme))
+    narrow = remembering.make(mongo_store, acme, MemoryDraft(payee="D SMALLMAN", words=("roof",), direction="in",
+                                                            account_code="2250", how="correction", from_row=roof))
+
+    def accounts():
+        return {r.id: r.account_code for r in books.ledger(mongo_store, acme, YEAR).transactions}
+    assert accounts() == {roof: "2250", sale: "4000"}
+    result = remembering.remember_in_chat(mongo_store, deps.records, acme, roof, "2330", replaces=narrow.id)
+
+    assert result["status"] == "remembered" and "0 other lines" in result["note"]
+    updated = mongo_store.get_client(acme).memories[-1]
+    assert (updated.payee, updated.words, updated.direction, updated.account_code, updated.replaces) == (
+        "d smallman", ("roof",), "in", "2330", narrow.id)
+    assert accounts() == {roof: "2330", sale: "4000"}
+    # Words the person gives take the place of the memory's.
+    result = remembering.remember_in_chat(mongo_store, deps.records, acme, roof, "2330", words=["flat"],
+                                          replaces=updated.id)
+    assert result["status"] == "remembered" and "1 other line" in result["note"]
+    assert mongo_store.get_client(acme).memories[-1].words == ("flat",)
+    assert accounts() == {roof: "2330", sale: "2330"}
+
+
+@pytest.mark.mongo
 def test_remember_coding_replaces_only_the_memory_that_codes_the_line(mongo_store, deps, acme):
     first, second = _two_trooli_lines(mongo_store, acme)
     unrelated = remembering.make(mongo_store, acme, MemoryDraft(payee="Other Co", account_code="7400", how="by_hand"))
