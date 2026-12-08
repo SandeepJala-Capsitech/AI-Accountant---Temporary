@@ -23,9 +23,9 @@ export interface Asking {
 // every line like it in the open years from then on, or not (Just this once). A payee whose lines read differently
 // can be narrowed to those mentioning a word. A payee no rule can be made for on its own (a shop that sells
 // everything, a name on many kinds of line, or no payee at all) says why, and offers only a rule on words, which the
-// person picks (none is chosen for them), or nothing. A line a memory codes asks
-// whether to update the memory or change just this line, and, once people have coded its lines otherwise often, says
-// how often and offers to forget it. An account no memory can keep (a bank, Suspense) asks nothing.
+// person picks (none is chosen for them), or nothing. A line a memory codes asks whether to update the memory or
+// change just this line, and, once people have coded its lines otherwise often, says how often and offers to forget
+// it. An account no memory can keep (a bank, Suspense) asks nothing.
 // Shown away from the row (named), it names the line first.
 export default function RememberPrompt({ asking, named = false, done: answered = '', onDone, onClose }: {
   asking: Asking
@@ -73,11 +73,11 @@ export default function RememberPrompt({ asking, named = false, done: answered =
   }, [client.id, row.id, account, wordsKey])
 
   // Keeps a memory, or forgets one, then reads the year again: the memory recodes (or gives back) its lines.
-  const act = async (done: () => Promise<unknown>, said: string) => {
+  const act = async (change: () => Promise<unknown>, said: string) => {
     setWorking(true)
     setError('')
     try {
-      await done()
+      await change()
       setDone(said)
       onDone(said)
       await reload()
