@@ -157,12 +157,12 @@ applies the client's memories as they are then (as the document rules already do
   to it.", in-app test G6).
 - A payee that sells everything (Amazon, eBay, PayPal, supermarkets, Costco, Argos: a list in `payees`), unless the
   rule has words that narrow it: the user's ruling of 1 Dec keeps asking for these.
-- A payee whose whole name is a generic banking word or phrase ("Bank", "Transfer", "Card", "Direct Debit",
-  "Interest", "Charges", "Unknown", ...: `memory.GENERIC_NAMES`) or one of the client's own banks or card providers
-  (a word of its bank and card accounts' names: "REVOLUT" for a client banking with Revolut Business), unless the rule
-  has words: "Bank is a name on many different kinds of line, so a memory for it needs words that tell this kind
+- A payee left with nothing once its generic banking words are taken out ("Bank", "Transfer", "Card", "Bank
+  Transfer", "Card Fee", "Direct Debit", "Interest", "Charges", "Unknown", ...: `memory.GENERIC_NAMES`), or left with
+  only one of the client's own banks or card providers (a word of its bank and card accounts' names: "REVOLUT" for a
+  client banking with Revolut Business, "Tide Bank" for one banking with Tide), unless the rule has words: "Bank is a name on many different kinds of line, so a memory for it needs words that tell this kind
   apart." Green Courier's reader named 391 lines "Bank", and one Always moved 348 of them off Bank Charges (in-app
-  test G1). "Bank of Scotland Mortgage" is an ordinary payee.
+  test G1). "Card Factory" and "Bank of Scotland Mortgage" are ordinary payees.
 - A payee rule the model's payee can't anchor (no counterparty on the row): it is offered as a keyword rule instead.
 - A word of one letter, which starts a word of nearly every line; and a keyword rule with no word of 4 letters or
   digits or more ("dd", "fp", "ref" start words of lines of every kind, from every payee). Beside a payee, "pay" is
@@ -213,7 +213,8 @@ Each of these is a change in the log (`memory_made`, actor `user`), so the upkee
   From the second time, the line's own question says so too ("People have coded its lines otherwise 5 times.",
   counted over the open years, this line among them) and offers a third answer, **Forget this memory**, which asks
   first, as the row's Forget does ("Forget the memory TROOLI → Telephone and Internet? Its 12 lines go back to how
-  they were read."); the person's change of the line stands. Green Courier's "Bank" memory was overridden 62 times in three months (in-app test G5).
+  the app codes them without it."); the person's change of the line stands. It is offered too whenever Update the
+  memory is refused (an old memory today's rules refuse), with the refusal said beside the answers. Green Courier's "Bank" memory was overridden 62 times in three months (in-app test G5).
 
 ### 6. Firm-wide hints
 
