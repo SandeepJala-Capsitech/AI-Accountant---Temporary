@@ -94,6 +94,8 @@ Memory
                  "longcroft" matches "Longcroft1301" and "LongcroftAppliance", and "pay" matches "PAYJUNE"; no
                  word of one letter, and a keyword rule needs one of 4 letters or digits or more (below)
     direction    "out", "in" or either
+    bank_account optional: the client's bank or card whose lines alone it matches; a keyword rule made from a line
+                 keeps the line's (in-app test G4, 8 Dec 2026); none: every bank's lines, as every memory kept before
   account_code   where matching lines go
   made_by, made_at, from_row (the row it was made from, if any), how ("correction", "question", "chat", "by hand",
   "imported")
@@ -149,10 +151,18 @@ applies the client's memories as they are then (as the document rules already do
 
 ### 3. What can't be remembered
 
-- An account that is one of the client's own banks or cards (transfers pair by the statements), Suspense, or an
-  account the client's business type can't use.
+- An account that is one of the client's own banks or cards (transfers pair by the statements), Suspense, an
+  account the client's business type can't use, or any other account the row's Edit refuses for the client (the same
+  list, `accounts.choosable`: "Loans Due After One Year can't be chosen on a bank line, so a memory can't code lines
+  to it.", in-app test G6).
 - A payee that sells everything (Amazon, eBay, PayPal, supermarkets, Costco, Argos: a list in `payees`), unless the
   rule has words that narrow it: the user's ruling of 1 Dec keeps asking for these.
+- A payee whose whole name is a generic banking word or phrase ("Bank", "Transfer", "Card", "Direct Debit",
+  "Interest", "Charges", "Unknown", ...: `memory.GENERIC_NAMES`) or one of the client's own banks or card providers
+  (a word of its bank and card accounts' names: "REVOLUT" for a client banking with Revolut Business), unless the rule
+  has words: "Bank is a name on many different kinds of line, so a memory for it needs words that tell this kind
+  apart." Green Courier's reader named 391 lines "Bank", and one Always moved 348 of them off Bank Charges (in-app
+  test G1). "Bank of Scotland Mortgage" is an ordinary payee.
 - A payee rule the model's payee can't anchor (no counterparty on the row): it is offered as a keyword rule instead.
 - A word of one letter, which starts a word of nearly every line; and a keyword rule with no word of 4 letters or
   digits or more ("dd", "fp", "ref" start words of lines of every kind, from every payee). Beside a payee, "pay" is
@@ -167,6 +177,16 @@ Only on a person's word, never on the model's or the AI review's own judgement.
   **Always** / **Just this once**, with how many other lines of the open years would change ("and 11 other lines this
   year"). If the payee's lines read differently (some mention ROOF, some don't), it offers the narrower rule too:
   *only TROOLI lines mentioning ROOF*. Always makes the memory and recodes those lines through the overlay.
+  Since the in-app test on the workbooks (8 Dec 2026):
+  - the offer names the accounts those lines are on now, most first (`from_accounts`): "That's this line and 9 other
+    lines in the open years, now on Bank Charges (7) and Suspense (2)." (G2);
+  - the words offered come first when they split the payee's lines by account: those the payee's other lines on an
+    account other than the row's own (as the app had it) and the one chosen lack, then those more lines hold (G2);
+  - no word of web, card or payment noise is offered ("www", "gbr", "amzn", "received": `matching.CHOICE_NOISE`),
+    and for a shop that sells everything or a name on many kinds of line only words at most half its lines hold;
+    the page chooses no word for the person (G3);
+  - a keyword rule made from a line is kept for that line's bank or card: "lines mentioning interco on Company
+    Credit Card" (G4). By hand, the form's "On" chooses any account or one bank or card.
 - **Answering a question about an account** (the to-do list's account questions): the answer offers the same
   Always / Just this once.
 - **In the chat**: when the person says "always" or "from now on", the agent makes the memory (a new tool,
@@ -188,6 +208,9 @@ Each of these is a change in the log (`memory_made`, actor `user`), so the upkee
   the panel asks *Update the memory to Office Stationery* / *Just this line*. "Just this line" leaves the memory, and
   the row stays the person's (a person's choice wins).
 - A memory whose lines a person has overridden more than once is listed as "often overridden" on the memory list.
+  From the second time, the line's own question says so too ("People have coded its lines otherwise 5 times.",
+  counted over the open years, this line among them) and offers a third answer, **Forget this memory** (the person's
+  change of the line stands). Green Courier's "Bank" memory was overridden 62 times in three months (in-app test G5).
 
 ### 6. Firm-wide hints
 
@@ -229,22 +252,25 @@ show them, so they are left out and counted as `skipped_transfers`):
 | company | lines_later | before | after | changed | fixed | worse | changed_without_memory | memories | refused | skipped_transfers |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2102-commodities | 16 | 100.0% | 93.8% | 1 | 0 | 1 | 0 | 2 | 1 | 0 |
-| 3am-an | 263 | 49.4% | 64.3% | 39 | 39 | 0 | 0 | 7 | 1 | 0 |
-| 3d-planning | 1064 | 25.8% | 49.7% | 306 | 279 | 25 | 0 | 130 | 15 | 10 |
+| 3am-an | 263 | 49.4% | 61.2% | 31 | 31 | 0 | 0 | 6 | 2 | 0 |
+| 3d-planning | 1064 | 25.8% | 49.7% | 306 | 279 | 25 | 0 | 129 | 16 | 10 |
 | 4green1red | 173 | 57.2% | 69.9% | 22 | 22 | 0 | 0 | 27 | 0 | 70 |
 | avanti-cic | 270 | 45.2% | 50.4% | 14 | 14 | 0 | 0 | 8 | 9 | 0 |
 | beatty-2025 | 59 | 27.1% | 74.6% | 37 | 28 | 0 | 0 | 3 | 0 | 0 |
 | beatty-2026 | 40 | 22.5% | 90.0% | 27 | 27 | 0 | 0 | 5 | 0 | 0 |
-| green-courier | 5387 | 81.0% | 88.9% | 423 | 423 | 0 | 0 | 121 | 6 | 425 |
+| green-courier | 5387 | 81.0% | 88.8% | 416 | 416 | 0 | 0 | 119 | 8 | 425 |
 | jen-c-events | 52 | 46.2% | 51.9% | 3 | 3 | 0 | 0 | 3 | 0 | 0 |
 | lumiadd | 206 | 71.8% | 81.1% | 19 | 19 | 0 | 0 | 14 | 2 | 0 |
 | mint-2024-25 | 47 | 66.0% | 85.1% | 9 | 9 | 0 | 0 | 1 | 0 | 0 |
 | mint-2025-26 | 81 | 77.8% | 85.2% | 6 | 6 | 0 | 0 | 3 | 1 | 0 |
 | pitch-direct | 34 | 79.4% | 85.3% | 2 | 2 | 0 | 0 | 5 | 0 | 0 |
-| TOTAL | 7692 | 69.2% | 80.2% | 908 | 871 | 26 | 0 | 329 | 35 | 505 |
+| TOTAL | 7692 | 69.2% | 80.0% | 893 | 856 | 26 | 0 | 325 | 39 | 505 |
 
-Across 7,692 later lines the same-account rate rises from 69.2% to 80.2% (871 lines fixed) and `worse` (right before,
-wrong after) is 26 lines. What the test does not say: `changed_without_memory` is 0 by construction (a line no memory
+Across 7,692 later lines the same-account rate rises from 69.2% to 80.0% (856 lines fixed) and `worse` (right before,
+wrong after) is 26 lines. (Before the in-app test's fixes of 8 Dec 2026 it was 80.2%, 871 fixed: four memories are now
+refused, "bank" at 3am-an, 3d-planning and Green Courier, a generic name, and Green Courier's BBLS to 2301, an account
+no row can be coded to. The test's settings carry no bank names, so the client's own bank as a payee is not refused
+there.) What the test does not say: `changed_without_memory` is 0 by construction (a line no memory
 matches keeps the app's account), so it checks the harness, not the app; a memory's knock-on effects through
 matching's other rules (HMRC, unmatched transfers, VAT) are not measured; payees the accountant coded to several
 accounts with no words to tell them apart, payees with no counterparty, and HMRC (a memory needs words) make no
@@ -258,6 +284,16 @@ for VAT, PAYE and corporation tax alike, can't be remembered without words. 25 o
 3d-planning's, where the accountant coded the same payees to the director's loan early in the year and to expenses
 later: no rule made from the first months can get those right. The last is 2102's Revolut fee refund (money in),
 caught by a memory made from Revolut's money-in crypto conversions.
+
+The in-app test (`python -m eval.memory_in_app eval/private/workbooks [slug ...] [--out DIR]`; harness
+`eval/memory_in_app.py`, its test `tests/test_memory_in_app.py`) runs the same workbooks through the real app: a
+throwaway database per company, the client added as the clients page adds it, and a simulated person who corrects
+the first three months through `ledger.change_row` and answers each offer as the page would (Always on the payee when
+it can be kept, the first word choice standing in for a person's pick when only words can, Just this line on every
+conflict). On 8 Dec 2026 it took the later months from 71.1% to 80.7%, with no knock-on changes, but 293 lines made
+worse, 266 of them by two memories a person might not have made: "Bank" at Green Courier and "Revolut" at 2102. The
+six gaps it found (G1 to G6 above) are fixed: run again on the eleven smaller companies, 2102 stays at 100.0% (it fell
+to 37.5%), and none of them has a line made worse.
 
 ## Phasing
 
