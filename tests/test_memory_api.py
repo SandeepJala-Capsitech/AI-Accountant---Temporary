@@ -121,9 +121,11 @@ def test_the_offer_refuses_hmrc_without_words(api):
 def test_the_offer_refuses_a_payee_rule_for_a_shop_that_sells_everything(api):
     client = api()
     cid = add(client)
+    # Four lines, two of them Kindle: a shop is offered only words at most half its lines hold (in-app test G3).
     ids = manual(client, cid, line("k1", "05-02", "AMZN Mktp UK*KINDLE", "AMAZON", "7.99", "7504"),
                  line("k2", "06-02", "AMZN Mktp UK*KINDLE", "AMAZON", "4.99", "7504"),
-                 line("ink", "07-02", "AMZN Mktp UK*PRINTER INK", "AMAZON", "21.00", "7504"))
+                 line("ink", "07-02", "AMZN Mktp UK*PRINTER INK", "AMAZON", "21.00", "7504"),
+                 line("paper", "08-02", "AMZN Mktp UK*PAPER", "AMAZON", "9.00", "7504"))
     found = offer(client, cid, ids["k1"], "6201")
     assert "Amazon sells everything" in found["refused"] and found["lines"] == 0
     assert found["words_choices"] == [["kindle"]]
@@ -322,3 +324,45 @@ def test_a_memory_to_an_account_the_rows_edit_refuses_is_refused(api):
     assert (refused.status_code, refused.json()["detail"]["message"]) == (
         422, "Loans Due After One Year can't be chosen on a bank line, so a memory can't code lines to it.")
     assert client.get(f"/api/clients/{cid}").json()["memories"] == []
+
+
+# ─── G3 (in-app test, 8 Dec 2026): the first word offered undid the "sells everything" refusal ───────────────────
+
+def test_web_and_card_noise_is_never_offered_as_words(api):
+    # Avanti's and Green Courier's Amazon: "www" and "gbr" are in nearly every line, so "AMAZON mentioning www" was in
+    # effect a memory for all of Amazon.
+    client = api()
+    cid = add(client)
+    ids = manual(client, cid, line("a1", "05-02", "WWW.AMAZON.CO.UK GBR", "AMAZON", "12.00", "7504"),
+                 line("a2", "06-02", "WWW.AMAZON.CO.UK", "AMAZON", "8.00", "7504"),
+                 line("a3", "07-02", "AMAZON.CO.UK GBR", "AMAZON", "9.00", "7504"),
+                 line("a4", "08-02", "AMAZON.CO.UK", "AMAZON", "7.00", "7504"))
+    found = offer(client, cid, ids["a1"], "6201")
+    assert "Amazon sells everything" in found["refused"]
+    assert found["words_choices"] == []   # neither "www" nor "gbr": nothing can be remembered, Just this once
+
+
+def test_a_shop_is_offered_only_words_few_of_its_lines_hold(api):
+    # Avanti: "AMAZON ... Kindle" offers "kindle"; a word most of the shop's lines hold ("digital") narrows nothing.
+    client = api()
+    cid = add(client)
+    ids = manual(client, cid, line("k", "05-02", "AMAZON DIGITAL KINDLE", "AMAZON", "4.99", "7504"),
+                 line("d1", "06-02", "AMAZON DIGITAL MUSIC", "AMAZON", "0.99", "7504"),
+                 line("d2", "07-02", "AMAZON DIGITAL VIDEO", "AMAZON", "2.99", "7504"),
+                 line("p1", "08-02", "AMAZON PRINTER PAPER", "AMAZON", "21.00", "7504"),
+                 line("p2", "09-02", "AMAZON PRINTER INK", "AMAZON", "30.00", "7504"))
+    assert offer(client, cid, ids["k"], "8201")["words_choices"] == [["kindle"]]
+    # A payee that isn't too wide is offered the words most of its lines hold, as before.
+    ids = manual(client, cid, *[line(f"t{n}", f"0{n + 5}-03", f"TROOLI {'BROADBAND' if n < 3 else 'ROUTER'}", "TROOLI",
+                                     "30.00", "7501") for n in range(4)])
+    assert offer(client, cid, ids["t0"], "7502")["words_choices"] == [["broadband"]]
+
+
+def test_a_name_on_many_kinds_of_line_is_offered_only_words_few_of_its_lines_hold(api):
+    client = api()
+    cid = add(client)
+    ids = manual(client, cid, line("v", "05-02", "VAT CHARGE ON FEES", "Bank", "2.40", "7901"),
+                 *[line(f"d{n}", f"0{n + 6}-02", "DISCOUNTING CHARGE", "Bank", "40.00", "7901") for n in range(3)])
+    found = offer(client, cid, ids["v"], "7603")
+    assert found["words_choices"] == [["fees"], ["vat"]]   # not "charge": every kind of the bank's lines holds it
+    assert offer(client, cid, ids["d0"], "7901")["words_choices"] == []   # "discounting": 3 of its 4 lines

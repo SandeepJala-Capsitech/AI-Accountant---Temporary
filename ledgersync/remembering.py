@@ -84,9 +84,12 @@ def _choices(row: Transaction, rows: Sequence[Transaction], payee: str, account_
              settings: BusinessSettings) -> list[list[str]]:
     """The words of the row that tell its payee's open-year lines of its own direction apart (the memory made takes
     it; all the open-year lines of that direction, for a row with no payee): held by some of them but not all, and not
-    the payee's own words or a statement's usual noise ("faster", "payment"); for a row with no payee, only words a
-    rule on words alone can rest on (memory.KEYWORD_LENGTH or more). At most MAX_CHOICES, those more lines hold first:
-    each a narrower rule that still codes the row."""
+    the payee's own words, a statement's usual noise ("faster", "payment") or words that say nothing of what was
+    bought (matching.CHOICE_NOISE: "www", "gbr", "received"); for a row with no payee, only words a rule on words
+    alone can rest on (memory.KEYWORD_LENGTH or more); for a shop that sells everything or a name on many kinds of
+    line (memory.wide_name: "Bank"), only words at most half its lines hold, since one most of them hold makes what
+    is in effect a memory for the whole payee. At most MAX_CHOICES, those more lines hold first: each a narrower rule
+    that still codes the row."""
     kept = memory.Memories(settings)
     lines = [tx for tx in rows if tx.document_type == "statement" and matching.booked_line(tx) and _open(tx, kept)
              and tx.direction == row.direction]
@@ -95,9 +98,10 @@ def _choices(row: Transaction, rows: Sequence[Transaction], payee: str, account_
                        made_at=_NEWEST)
         lines = [tx for tx in lines if memory.matches(plain, tx)]
     own = {w for w in memory.choice_words(row.description) - set(payee.split()) - matching._IGNORED
-           if payee or len(w) >= memory.KEYWORD_LENGTH}
+           - matching.CHOICE_NOISE if payee or len(w) >= memory.KEYWORD_LENGTH}
     held = Counter(w for tx in lines for w in memory.choice_words(tx.description) & own)
-    ranked = sorted((w for w, n in held.items() if n < len(lines)), key=lambda w: (-held[w], w))
+    most = len(lines) / 2 if payee and memory.wide_name(payee, settings) else len(lines) - 1
+    ranked = sorted((w for w, n in held.items() if n <= most), key=lambda w: (-held[w], w))
     return [[w] for w in ranked[:MAX_CHOICES]]
 
 

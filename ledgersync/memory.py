@@ -244,6 +244,14 @@ def many_kinds(payee: Optional[str], settings: Optional[BusinessSettings] = None
     return bool(key) and (key in _GENERIC_KEYS or key in _own_banks(settings))
 
 
+def wide_name(payee: Optional[str], settings: Optional[BusinessSettings] = None) -> bool:
+    """Whether the payee is a shop that sells everything or a name on many different kinds of line (many_kinds): a
+    word most of its lines hold ("digital" of Amazon's, "charge" of the bank's) narrows a memory for it to nothing, so
+    only words few of its lines hold are offered (remembering._choices). Not HMRC: a word most of its lines hold
+    ("paye") still names the tax, which is what tells its lines apart."""
+    return payees.sells_everything(payee) is not None or many_kinds(payee, settings)
+
+
 def too_wide(payee: str, settings: Optional[BusinessSettings] = None) -> Optional[str]:
     """Why a payee's memory needs words, in a sentence: it sells everything (Amazon, PayPal), is paid for many
     different things (HMRC), or is a name on many different kinds of line (many_kinds: "Bank", the client's own bank),

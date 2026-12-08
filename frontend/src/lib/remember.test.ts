@@ -3,8 +3,9 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { MemoryPreview, MemoryView, RememberOffer } from './clients.ts'
 import {
-  accountToRemember, contradictionText, directionText, draftFrom, forgetQuestion, handDraft, askingAfter, linesText, madeText, memoryHeading, memoryMarks,
-  overlapText, previewQuery, previewText, promptText, rememberedText, updateDraft, updatedText,
+  accountToRemember, canKeep, contradictionText, directionText, draftFrom, forgetQuestion, handDraft, askingAfter, linesChoices,
+  linesText, madeText, memoryHeading, memoryMarks, overlapText, previewQuery, previewText, promptText, rememberedText,
+  updateDraft, updatedText,
 } from './remember.ts'
 
 const offer = (change: Partial<RememberOffer> = {}): RememberOffer => ({
@@ -192,4 +193,23 @@ test('the preview is asked for with the draft: its payee, words, direction and t
                     ['direction', 'out'], ['replaces', '9']])
   assert.deepEqual([...new URLSearchParams(previewQuery(handDraft('', 'longcroft', '2330')))],
                    [['account_code', '2330'], ['words', 'longcroft']])
+})
+
+// In-app test G3 (8 Dec 2026): the page preset the first word offered when only words could be kept, and that word was
+// often one nearly every one of a shop's lines holds ("www", "gbr"): one click made a memory for all of Amazon.
+test('no word is chosen for the person: a payee that needs words keeps nothing until they pick some', () => {
+  const amazon = offer({ payee: 'AMAZON', refused: 'Amazon sells everything, so a memory for it needs a word to narrow it, like \'kindle\'.',
+                         words_choices: [['kindle'], ['ink']], lines: 0 })
+  const choices = linesChoices(amazon)
+  assert.deepEqual(choices[0], { value: '', label: 'Choose which lines' })   // what the list shows first: no word
+  assert.deepEqual(choices.slice(1).map(c => c.value), ['kindle', 'ink'])
+  assert.equal(canKeep(amazon, []), false)
+  assert.equal(canKeep(amazon, ['kindle']), true)
+})
+
+test('where a payee rule can be kept, the list starts on all its lines, and a word narrows it', () => {
+  const smallman = offer({ payee: 'D SMALLMAN', words_choices: [['roof']] })
+  assert.deepEqual(linesChoices(smallman), [{ value: '', label: 'All D SMALLMAN lines' },
+                                            { value: 'roof', label: 'Only those mentioning roof' }])
+  assert.equal(canKeep(smallman, []), true)
 })

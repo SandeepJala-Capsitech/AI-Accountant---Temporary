@@ -54,6 +54,14 @@ _IGNORED = _FOREIGN_LEGAL | {"ltd", "limited", "plc", "llp", "co", "the", "and",
             "credit", "faster", "standing", "order", "transfer", "tfr", "deb", "vis", "pos", "bgc", "chq", "atm",
             "int", "services", "solutions", "group", "online", "international", "holdings", "company", "trading",
             "uk", "gb", "london", "british", "national", "royal", "england", "scotland", "wales"}
+# Words a statement line carries that say nothing of what was bought: a web address, a shop's marketplace tag, card
+# and payment wording, a card statement's thanks. Never offered as a word to narrow a memory (remembering._choices):
+# "www" or "gbr" is in nearly every one of a shop's lines, so "AMAZON mentioning www" is in effect a memory for all of
+# Amazon, and "lines mentioning received" one for every payment in (in-app test, 8 Dec 2026).
+CHOICE_NOISE = frozenset({"www", "com", "co", "uk", "gb", "gbr", "amzn", "mktplace", "mktp", "amznmktplace", "goods",
+                          "retail", "store", "stores", "shop", "online", "card", "payment", "payments", "ref",
+                          "reference", "received", "thank", "you", "purchase", "pos", "contactless", "visa", "debit",
+                          "credit"})
 
 
 _LEGAL = {"ltd", "limited", "plc", "llp", "co", "the"} | _FOREIGN_LEGAL   # what initials leave out

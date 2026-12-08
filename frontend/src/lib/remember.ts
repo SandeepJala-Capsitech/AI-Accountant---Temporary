@@ -29,6 +29,17 @@ export const promptText = (offer: RememberOffer, client: string, words: string[]
 export const directionText = (m: Pick<MemoryView, 'direction'>) =>
   m.direction === 'out' ? 'Money out' : m.direction === 'in' ? 'Money in' : 'Either way'
 
+// Which lines a rule codes, as the prompt's list offers them; the first is what it shows at first. Where a payee rule
+// can be kept, all the payee's lines; where only words can, a prompt to choose: no word is chosen for the person, since
+// the first offered was often one nearly every line of a shop holds ("www", "gbr") and made a memory for all of it.
+export const linesChoices = (offer: RememberOffer): { value: string; label: string }[] => [
+  { value: '', label: offer.refused ? 'Choose which lines' : `All ${offer.payee} lines` },
+  ...offer.words_choices.map(c => ({ value: c.join(' '), label: `Only those mentioning ${c.join(' and ')}` })),
+]
+
+// Whether Always can keep the rule with these words: one with no payee rule to fall back on needs some.
+export const canKeep = (offer: RememberOffer, words: string[]) => !offer.refused || words.length > 0
+
 // How many other lines Always would recode, after "this line": nothing when there are none.
 export const linesText = (n: number) => (n > 0 ? `and ${plural(n, 'other line', 'other lines')}` : '')
 
