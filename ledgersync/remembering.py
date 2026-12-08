@@ -10,8 +10,8 @@ from typing import Iterable, Optional, Sequence
 from . import books, ledger, matching, memory, payees
 from .accounts import BY_CODE
 from .errors import InvalidInput, NotFound
-from .models import (BusinessSettings, ChangeDraft, Memory, MemoryDraft, MemoryPreview, MemoryView, RememberOffer,
-                     Transaction)
+from .models import (AccountLines, BusinessSettings, ChangeDraft, Memory, MemoryDraft, MemoryPreview, MemoryView,
+                     RememberOffer, Transaction)
 from .store_mongo import MongoStore
 
 NO_PAYEE = "This line names no payee, so only words can be remembered."
@@ -81,15 +81,18 @@ def views(store: MongoStore, client_id: int, year_start: dt.date) -> list[Memory
 
 
 def _choices(row: Transaction, rows: Sequence[Transaction], payee: str, account_code: str,
-             settings: BusinessSettings) -> list[list[str]]:
+             settings: BusinessSettings, was: Optional[str] = None) -> list[list[str]]:
     """The words of the row that tell its payee's open-year lines of its own direction apart (the memory made takes
     it; all the open-year lines of that direction, for a row with no payee): held by some of them but not all, and not
     the payee's own words, a statement's usual noise ("faster", "payment") or words that say nothing of what was
     bought (matching.CHOICE_NOISE: "www", "gbr", "received"); for a row with no payee, only words a rule on words
     alone can rest on (memory.KEYWORD_LENGTH or more); for a shop that sells everything or a name on many kinds of
     line (memory.wide_name: "Bank"), only words at most half its lines hold, since one most of them hold makes what
-    is in effect a memory for the whole payee. At most MAX_CHOICES, those more lines hold first: each a narrower rule
-    that still codes the row."""
+    is in effect a memory for the whole payee. At most MAX_CHOICES, each a narrower rule that still codes the row,
+    those that split the lines by their account first: the fewest held by the payee's other lines on an account
+    other than was (the row's account as the app had it, before the person changed it) or account_code (where the
+    memory codes them anyway), so a word the lines like this one hold and the lines the app coded elsewhere lack
+    ("rate" of Revolut's conversions, not its fees) comes before one both hold ("gbp"); then those more lines hold."""
     kept = memory.Memories(settings)
     lines = [tx for tx in rows if tx.document_type == "statement" and matching.booked_line(tx) and _open(tx, kept)
              and tx.direction == row.direction]
@@ -99,10 +102,24 @@ def _choices(row: Transaction, rows: Sequence[Transaction], payee: str, account_
         lines = [tx for tx in lines if memory.matches(plain, tx)]
     own = {w for w in memory.choice_words(row.description) - set(payee.split()) - matching._IGNORED
            - matching.CHOICE_NOISE if payee or len(w) >= memory.KEYWORD_LENGTH}
-    held = Counter(w for tx in lines for w in memory.choice_words(tx.description) & own)
+    held: Counter = Counter()
+    elsewhere: Counter = Counter()   # held by another of the payee's lines on another account
+    settled = {was or row.account_code, account_code}
+    for tx in lines:
+        found = memory.choice_words(tx.description) & own
+        held.update(found)
+        if tx is not row and tx.account_code not in settled:
+            elsewhere.update(found)
     most = len(lines) / 2 if payee and memory.wide_name(payee, settings) else len(lines) - 1
-    ranked = sorted((w for w, n in held.items() if n <= most), key=lambda w: (-held[w], w))
+    ranked = sorted((w for w, n in held.items() if n <= most), key=lambda w: (elsewhere[w], -held[w], w))
     return [[w] for w in ranked[:MAX_CHOICES]]
+
+
+def _as_the_app_had_it(b: books._Books, k: int, row: Transaction) -> str:
+    """The row's account before a person changed it: as read, kept as the row's original at its first edit; never
+    edited, as it is."""
+    original = b.stored[k].original
+    return (original or {}).get("account_code") or row.account_code
 
 
 def _place(b: books._Books, row_id: int) -> int:
@@ -130,12 +147,23 @@ def _trial(b: books._Books, settings: BusinessSettings, rows: Sequence[Transacti
     return recoded, [view(m, rows, settings) for m in settings.memories if m.id in taken]
 
 
+def _from_accounts(recoded: Sequence[int], rows: Sequence[Transaction]) -> list[AccountLines]:
+    """The accounts the lines an offer would recode (their places in rows) are on now, with how many on each, most
+    first: what the page names, so a person sees lines leave an account the app had right ("now on Bank Charges (7)
+    and Suspense (2)")."""
+    on = Counter(rows[n].account_code for n in recoded)
+    return [AccountLines(code=code, name=_account_name(code), lines=n)
+            for code, n in sorted(on.items(), key=lambda item: (-item[1], _account_name(item[0])))]
+
+
 def offer(store: MongoStore, client_id: int, row_id: int, account_code: str,
           words: tuple[str, ...] = ()) -> RememberOffer:
     """What "Always" would do for the row coded to account_code, with words to narrow the rule: a memory for the
     row's payee (or, for a row that names none, a rule on the words alone), tried on all the client's rows. Its lines
     are the client's other open-year lines it would recode: those it would code (not a person's, a transfer both
-    statements show, or a till's cash) that aren't on that account already. The memory takes the row's direction: a
+    statements show, or a till's cash) that aren't on that account already, with the accounts they are on now
+    (from_accounts), and the words offered rank first those that keep the lines the app coded elsewhere out
+    (_choices). The memory takes the row's direction: a
     payee that both pays and charges the client (a bank's interest and its fees, Stripe, PayPal, HMRC) would
     otherwise have one booked as the other with no question; a supplier's refund is left to the reader's coding.
     NotFound for an unknown client or row; InvalidInput for a row that isn't a bank or card line, or an account or
@@ -154,17 +182,17 @@ def offer(store: MongoStore, client_id: int, row_id: int, account_code: str,
     refused = NO_PAYEE if not payee else wide if wide and not words else None
     draft = MemoryDraft(payee=payee, words=words, direction=row.direction, account_code=account_code,
                         how="correction", from_row=row_id)
-    lines, overlaps = 0, []
+    recoded, overlaps = [], []
     if words or refused is None:   # a rule can be made: a payee rule, or one on the words alone
         memory.check(draft, settings)
         recoded, overlaps = _trial(b, settings, rows, draft, keep=k)
-        lines = len(recoded)
     else:
         memory.check_account(account_code, settings)
     return RememberOffer(payee=payee, account_code=account_code, account_name=_account_name(account_code),
                          direction=row.direction,
-                         words_choices=_choices(row, rows, key, account_code, settings), lines=lines,
-                         overlaps=overlaps, refused=refused,
+                         words_choices=_choices(row, rows, key, account_code, settings,
+                                                _as_the_app_had_it(b, k, row)), lines=len(recoded),
+                         from_accounts=_from_accounts(recoded, rows), overlaps=overlaps, refused=refused,
                          current=_current(row, rows, settings))
 
 

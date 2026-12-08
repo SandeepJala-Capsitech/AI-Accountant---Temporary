@@ -5,7 +5,7 @@ import { useClientYear } from '@/components/ClientYearContext'
 import { ApiError } from '@/lib/api'
 import { makeMemory, rememberOffer, type MemoryDraft, type RememberOffer, type SavedRow } from '@/lib/clients'
 import {
-  canKeep, contradictionText, draftFrom, linesChoices, linesText, overlapText, promptText, rememberedText, updateDraft,
+  canKeep, contradictionText, draftFrom, linesChoices, overlapText, promptText, reachText, rememberedText, updateDraft,
   updatedText,
 } from '@/lib/remember'
 
@@ -135,7 +135,7 @@ export default function RememberPrompt({ asking, named = false, done: answered =
   return live(box(<>
     {first.refused && <div className="muted">{first.refused}</div>}
     {keepable && <span>{promptText(first, client.name, words)}</span>}
-    {shown && shown.lines > 0 && <span className="muted"> That’s this line {linesText(shown.lines)} in the open years.</span>}
+    {shown && shown.lines > 0 && <span className="muted"> {reachText(shown)}</span>}
     {shown?.overlaps.map(other => <div key={other.id} className="muted small">{overlapText(other)}</div>)}
     <span className="issue-actions">
       {choices.length > 0 && (

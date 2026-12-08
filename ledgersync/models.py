@@ -129,11 +129,19 @@ class MemoryPreview(BaseModel):
     overlaps: list[MemoryView] = Field(default_factory=list)
 
 
+class AccountLines(BaseModel):
+    """An account and how many lines are on it: of the lines an offer would recode, those on it now."""
+    code: str
+    name: str
+    lines: int
+
+
 class RememberOffer(BaseModel):
     """What the pages offer after a person codes a bank or card line: "Always code TROOLI LTD lines to Telephone and
-    Internet?", with how many of the client's other open-year lines it would recode, the words that tell the payee's
-    lines apart (a narrower rule), the memories whose lines it would recode, why a payee rule can't be made (then
-    only words can), and the memory that codes the row now ("Update the memory / Just this line")."""
+    Internet?", with how many of the client's other open-year lines it would recode and the accounts those are on now,
+    the words that tell the payee's lines apart (a narrower rule), the memories whose lines it would recode, why a
+    payee rule can't be made (then only words can), and the memory that codes the row now ("Update the memory / Just
+    this line")."""
     payee: str                                     # as written on the row; "" when it names none
     account_code: str
     account_name: str
@@ -141,6 +149,7 @@ class RememberOffer(BaseModel):
                                                    # pays and charges the client has each way coded apart)
     words_choices: list[list[str]] = Field(default_factory=list)   # [["roof"]]: empty when its lines read alike
     lines: int = 0                                 # the client's other open-year lines the memory would recode
+    from_accounts: list[AccountLines] = Field(default_factory=list)   # the accounts those are on now, most first
     overlaps: list[MemoryView] = Field(default_factory=list)
     refused: Optional[str] = None                  # why no payee rule can be made: no payee, or a shop that sells all
     current: Optional[MemoryView] = None           # the memory that codes the row now, or would but for a person

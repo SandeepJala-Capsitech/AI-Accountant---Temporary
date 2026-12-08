@@ -2,7 +2,7 @@
 // ("Always code TROOLI LTD lines to Telephone and Internet for Avanti?"), the memory it makes, and the memory list.
 // Pure functions, kept apart from the network so node --test can run them (remember.test.ts).
 import type { Transaction } from './api'
-import type { MemoryDraft, MemoryPreview, MemoryView, RememberOffer, RowChange } from './clients'
+import type { AccountLines, MemoryDraft, MemoryPreview, MemoryView, RememberOffer, RowChange } from './clients'
 import { longDate } from './ledger.ts'
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
@@ -42,6 +42,21 @@ export const canKeep = (offer: RememberOffer, words: string[]) => !offer.refused
 
 // How many other lines Always would recode, after "this line": nothing when there are none.
 export const linesText = (n: number) => (n > 0 ? `and ${plural(n, 'other line', 'other lines')}` : '')
+
+// Where those lines are now: "now on Bank Charges" for one account; for several, each with its count, most first.
+const fromText = (from: AccountLines[]) => {
+  if (!from.length) return ''
+  if (from.length === 1) return `, now on ${from[0].name}`
+  const each = from.map(a => `${a.name} (${a.lines})`)
+  return `, now on ${each.slice(0, -1).join(', ')} and ${each[each.length - 1]}`
+}
+
+// What Always would do beyond this line, and to which accounts' lines: "That’s this line and 9 other lines in the
+// open years, now on Bank Charges (7) and Suspense (2)." A person sees lines leave an account the app had right before
+// they say Always. Nothing when it recodes no other line.
+export const reachText = (offer: RememberOffer) => offer.lines > 0
+  ? `That’s this line ${linesText(offer.lines)} in the open years${fromText(offer.from_accounts)}.`
+  : ''
 
 // A line a memory codes, which a person coded to another account: change the memory, or keep the line apart from it.
 export const contradictionText = (current: MemoryView, account: string) =>

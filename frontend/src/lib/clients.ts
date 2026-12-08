@@ -240,6 +240,13 @@ export interface MemoryPreview {
   overlaps: MemoryView[]
 }
 
+// An account and how many of the lines an offer would recode are on it now.
+export interface AccountLines {
+  code: string
+  name: string
+  lines: number
+}
+
 // What "Always" would do after a person codes a bank or card line to an account.
 export interface RememberOffer {
   payee: string              // as written on the row; '' when it names none
@@ -248,6 +255,7 @@ export interface RememberOffer {
   direction: 'in' | 'out' | null   // the row's: the memory made from it takes it
   words_choices: string[][]  // words that tell the payee's lines apart, for a narrower rule; [] when they read alike
   lines: number              // the client's other open-year lines it would recode
+  from_accounts: AccountLines[]   // the accounts those are on now, most first
   overlaps: MemoryView[]     // the memories whose lines it would take; each one's lines is its own total
   refused: string | null     // why no payee rule can be made (no payee, a shop that sells everything): words only
   current: MemoryView | null // the memory that codes the row now, or would but for the person

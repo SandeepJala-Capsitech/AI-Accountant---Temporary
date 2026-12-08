@@ -366,3 +366,37 @@ def test_a_name_on_many_kinds_of_line_is_offered_only_words_few_of_its_lines_hol
     found = offer(client, cid, ids["v"], "7603")
     assert found["words_choices"] == [["fees"], ["vat"]]   # not "charge": every kind of the bank's lines holds it
     assert offer(client, cid, ids["d0"], "7901")["words_choices"] == []   # "discounting": 3 of its 4 lines
+
+
+# ─── G2 (in-app test, 8 Dec 2026): the offer said how many lines, not where they come from ───────────────────────
+
+def revolut(ref, day, description, account_code):
+    return line(ref, day, description, "Revolut", "10.00", account_code)
+
+
+def test_the_offer_says_which_accounts_its_lines_are_on_now_and_ranks_the_words_that_split_them(api):
+    # 2102 Commodities: Always for Revolut's money out (crypto conversions, to the director's loan) also took its plan
+    # fees off Bank Charges, which the app had right. The offer said only "and 15 other lines", and its first word,
+    # "gbp", was in the fees too; "rate", which the fees lack, came third.
+    client = api()
+    cid = add(client)
+    ids = manual(client, cid, revolut("fx1", "05-01", "Main GBP -> USDT FX Rate GBP 1 USDT 1.32", "9998"),
+                 revolut("fx2", "06-01", "Main GBP -> USDT FX Rate GBP 1 USDT 1.30", "9998"),
+                 revolut("fee1", "05-24", "Main GBP Revolut Business Fee Basic plan fee", "7901"),
+                 revolut("fee2", "09-24", "Revolut Business Fee Basic plan fee", "7901"))
+    recode(client, cid, ids["fx1"], "2250")
+    found = offer(client, cid, ids["fx1"], "2250")
+    assert found["lines"] == 3
+    assert found["from_accounts"] == [{"code": "7901", "name": "Bank Charges", "lines": 2},
+                                      {"code": "9998", "name": "Suspense", "lines": 1}]
+    # Words the other Suspense line holds and the fees don't come first; then those more lines hold.
+    assert found["words_choices"] == [["rate"], ["usdt"], ["gbp"]]
+    narrowed = offer(client, cid, ids["fx1"], "2250", "rate")
+    assert (narrowed["lines"], narrowed["from_accounts"]) == (1, [{"code": "9998", "name": "Suspense", "lines": 1}])
+
+
+def test_an_offer_that_recodes_no_other_line_comes_from_no_account(api):
+    client = api()
+    cid = add(client)
+    ids = manual(client, cid, trooli(0))
+    assert offer(client, cid, ids["t0"], "7502")["from_accounts"] == []

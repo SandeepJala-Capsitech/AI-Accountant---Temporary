@@ -5,12 +5,13 @@ import type { MemoryPreview, MemoryView, RememberOffer } from './clients.ts'
 import {
   accountToRemember, canKeep, contradictionText, directionText, draftFrom, forgetQuestion, handDraft, askingAfter, linesChoices,
   linesText, madeText, memoryHeading, memoryMarks, overlapText, previewQuery, previewText, promptText, rememberedText,
-  updateDraft, updatedText,
+  reachText, updateDraft, updatedText,
 } from './remember.ts'
 
 const offer = (change: Partial<RememberOffer> = {}): RememberOffer => ({
   payee: 'TROOLI LTD', account_code: '7502', account_name: 'Telephone and Internet', words_choices: [], lines: 4,
-  overlaps: [], refused: null, current: null, direction: 'out', ...change,
+  from_accounts: [{ code: '7501', name: 'Postage', lines: 4 }], overlaps: [], refused: null, current: null,
+  direction: 'out', ...change,
 })
 
 const view = (change: Partial<MemoryView> = {}): MemoryView => ({
@@ -212,4 +213,20 @@ test('where a payee rule can be kept, the list starts on all its lines, and a wo
   assert.deepEqual(linesChoices(smallman), [{ value: '', label: 'All D SMALLMAN lines' },
                                             { value: 'roof', label: 'Only those mentioning roof' }])
   assert.equal(canKeep(smallman, []), true)
+})
+
+// In-app test G2 (8 Dec 2026): Always for Revolut's money out took its fees off Bank Charges, which the app had right;
+// the offer said only how many lines.
+test('what Always would do beyond this line names the accounts its lines are on now, most first', () => {
+  const two = offer({ payee: 'REVOLUT', lines: 9, from_accounts: [{ code: '7901', name: 'Bank Charges', lines: 7 },
+                                                                   { code: '9998', name: 'Suspense', lines: 2 }] })
+  assert.equal(reachText(two),
+               'That’s this line and 9 other lines in the open years, now on Bank Charges (7) and Suspense (2).')
+  assert.equal(reachText(offer({ lines: 4 })), 'That’s this line and 4 other lines in the open years, now on Postage.')
+  const three = offer({ lines: 6, from_accounts: [{ code: '7901', name: 'Bank Charges', lines: 3 },
+                                                  { code: '9998', name: 'Suspense', lines: 2 },
+                                                  { code: '7504', name: 'Office Stationery', lines: 1 }] })
+  assert.equal(reachText(three), 'That’s this line and 6 other lines in the open years, now on Bank Charges (3), ' +
+                                 'Suspense (2) and Office Stationery (1).')
+  assert.equal(reachText(offer({ lines: 0, from_accounts: [] })), '')
 })
