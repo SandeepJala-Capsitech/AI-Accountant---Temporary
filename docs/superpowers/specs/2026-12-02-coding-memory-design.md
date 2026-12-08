@@ -181,7 +181,11 @@ Only on a person's word, never on the model's or the AI review's own judgement.
   - the offer names the accounts those lines are on now, most first (`from_accounts`): "That's this line and 9 other
     lines in the open years, now on Bank Charges (7) and Suspense (2)." (G2);
   - the words offered come first when they split the payee's lines by account: those the payee's other lines on an
-    account other than the row's own (as the app had it) and the one chosen lack, then those more lines hold (G2);
+    account other than the row's own (as the app had it) and the one chosen lack, then those other lines hold too,
+    fewest first, so the narrower memory errs to asking, and last those only the row holds (G2; the fewest-first
+    order since the final in-app run, where "charge" came before "vat" on Green Courier's "V.A.T. Charge" line);
+  - a short form written with dots is one word ("V.A.T." is "vat"), for the words offered and the words a memory
+    matches (`memory.line_words`); whole names are still matched on the line's own tokens;
   - no word of web, card or payment noise is offered ("www", "gbr", "amzn", "received": `matching.CHOICE_NOISE`),
     and for a shop that sells everything only words at most half its lines hold (HMRC and a name on many kinds of
     line are offered every other word: the word that tells a kind of "Bank" line apart is often one most of them
