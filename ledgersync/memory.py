@@ -285,9 +285,20 @@ def check(draft: MemoryDraft, settings: BusinessSettings) -> None:
         raise InvalidInput(wide)
 
 
+def choosable_codes(settings: BusinessSettings) -> frozenset[str]:
+    """The accounts a row of the client can be coded to: the row's Edit offers these and refuses any other
+    (ledger._choosable_codes, the same call from the client itself: its kind of business, its banks and cards as
+    ledger.bank_choices offers them, none for a client with one account, and its owners)."""
+    banks = settings.bank_accounts if len(settings.bank_accounts) > 1 else ()
+    return frozenset(a.code for a in accounts.choosable(settings.business_type, banks,
+                                                        tuple((slot, "") for slot in settings.owners)))
+
+
 def check_account(code: str, settings: BusinessSettings) -> None:
     """Refuse an account lines can't be remembered as going to, with a plain sentence: one not in the chart,
-    Suspense, a bank or card account, or an owner's account the business type can't use."""
+    Suspense, a bank or card account, an owner's account the business type can't use, or any other account the row's
+    Edit refuses for the client (choosable_codes: one kept for the ledger's own entries, like 2301, the part of a loan
+    due after a year, which the year end splits off 2300). A memory codes what a person could have coded."""
     if code not in accounts.BY_CODE:
         raise InvalidInput(f"Account {code} is not in the chart of accounts, so it can't be remembered.")
     if code == accounts.SUSPENSE:
@@ -296,3 +307,6 @@ def check_account(code: str, settings: BusinessSettings) -> None:
         raise InvalidInput(f"Account {code} is a bank or card account, so lines can't be remembered as going to it.")
     if code in accounts.OWNER_CODES and code not in accounts.owner_codes(settings.business_type, settings.owners):
         raise InvalidInput(f"Account {code} is not one this kind of business can use, so it can't be remembered.")
+    if code not in choosable_codes(settings):
+        raise InvalidInput(f"{accounts.BY_CODE[code].name} can't be chosen on a bank line, so a memory can't code "
+                           "lines to it.")

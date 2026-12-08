@@ -1,4 +1,6 @@
 """A coding memory: what it matches, which one wins, and what can't be remembered."""
+import datetime as dt
+
 import pytest
 
 from ledgersync import memory
@@ -133,12 +135,13 @@ def test_a_payee_is_the_same_however_its_name_is_spaced():
 
 
 def test_hmrc_is_paid_for_many_things_so_its_memory_needs_words():
+    # A company's settings: Corporation Tax (2320) is a company's account, which a row of a business of no known kind
+    # can't be coded to (G6: a memory refuses what the row's Edit refuses).
     with pytest.raises(InvalidInput, match="HMRC is paid for many different things"):
-        memory.check(MemoryDraft(payee="HMRC", account_code="2320", how="correction"), BusinessSettings())
+        memory.check(MemoryDraft(payee="HMRC", account_code="2320", how="correction"), SETTINGS)
     with pytest.raises(InvalidInput, match="HMRC"):
-        memory.check(MemoryDraft(payee="HMRC Shipley", account_code="2320", how="correction"), BusinessSettings())
-    memory.check(MemoryDraft(payee="HMRC", words=("shipley",), account_code="2320", how="correction"),
-                 BusinessSettings())
+        memory.check(MemoryDraft(payee="HMRC Shipley", account_code="2320", how="correction"), SETTINGS)
+    memory.check(MemoryDraft(payee="HMRC", words=("shipley",), account_code="2320", how="correction"), SETTINGS)
 
 
 def test_amazon_marketplace_spellings_are_amazon():
@@ -239,3 +242,39 @@ def test_a_name_that_only_starts_with_a_banking_word_is_an_ordinary_payee():
     memory.check(draft(payee="Bank of Scotland Mortgage", account="2300"), REVOLUT)
     assert memory.too_wide("Revolut Trading Partners", REVOLUT) is None   # the whole name, not a word inside it
     assert memory.too_wide("TROOLI", REVOLUT) is None
+
+
+# ─── G6 (in-app test, 8 Dec 2026): a memory could code lines to an account the row's Edit refuses ─────────────────
+
+def test_a_memory_cant_code_lines_to_an_account_a_row_cant_be_coded_to():
+    # Green Courier: a memory to 2301 (the long-term part of a loan, split at the year end) was kept, though the row's
+    # Edit refuses 2301 for the client.
+    with pytest.raises(InvalidInput) as refused:
+        memory.check(draft(payee="BBLS", account="2301"), SETTINGS)
+    assert str(refused.value) == ("Loans Due After One Year can't be chosen on a bank line, so a memory can't code "
+                                  "lines to it.")
+    memory.check(draft(payee="BBLS", account="2300"), SETTINGS)   # the loan itself
+    memory.check(draft(payee="TROOLI", account="7502"), SETTINGS)   # an ordinary cost
+
+
+def test_a_memory_refuses_what_the_rows_edit_refuses_for_the_same_client(mongo_store):
+    # The same rule as the Edit dialog's account list (ledger._choosable_codes), from the client's settings.
+    from ledgersync import accounts, ledger
+    from ledgersync.models import BankAccount, ClientFields, Owner
+    for n, (business_type, banks, owners) in enumerate((
+            ("limited_company", 1, ["Ann Smith"]), ("limited_company", 3, ["Ann Smith", "Bob Jones"]),
+            ("sole_trader", 1, []), ("partnership", 2, ["Ann Smith", "Bob Jones"]), ("llp", 1, ["Ann Smith", "Cy Lee"]))):
+        client = ledger.add_client(mongo_store, ClientFields(
+            name=f"Choosy {n}", business_type=business_type, contact_name="Ann",
+            owners=[Owner(name=name) for name in owners],
+            first_year_end=dt.date(2026, 3, 31), bank_accounts=[BankAccount(name=f"Bank {n}", kind="current") for n in range(banks)]))
+        settings = ledger.settings_for(client)
+        allowed = set()
+        for account in accounts.CHART:
+            try:
+                memory.check_account(account.code, settings)
+                allowed.add(account.code)
+            except InvalidInput:
+                pass
+        offered = ledger._choosable_codes(client)
+        assert allowed == offered - set(settings.bank_accounts) - accounts.ALL_BANK_CODES - {accounts.SUSPENSE}

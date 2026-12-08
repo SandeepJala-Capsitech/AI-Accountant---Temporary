@@ -308,3 +308,17 @@ def test_the_offer_refuses_a_payee_rule_for_a_name_on_many_kinds_of_line(api):
     assert found["refused"] == ("Bank is a name on many different kinds of line, so a memory for it needs words that "
                                 "tell this kind apart.")
     assert found["lines"] == 0
+
+
+def test_a_memory_to_an_account_the_rows_edit_refuses_is_refused(api):
+    # In-app test G6: a memory to 2301 (the part of a loan due after a year) was kept, though no row can be coded there.
+    client = api()
+    cid = add(client)
+    ids = manual(client, cid, line("b1", "05-02", "BBLS LOAN", "BBLS", "500.00", "2300"))
+    edit = client.patch(f"/api/clients/{cid}/rows/{ids['b1']}", json={"account_code": "2301"})
+    assert edit.status_code == 422
+    refused = client.post(f"/api/clients/{cid}/memories",
+                          json={"payee": "BBLS", "account_code": "2301", "how": "by_hand"})
+    assert (refused.status_code, refused.json()["detail"]["message"]) == (
+        422, "Loans Due After One Year can't be chosen on a bank line, so a memory can't code lines to it.")
+    assert client.get(f"/api/clients/{cid}").json()["memories"] == []
