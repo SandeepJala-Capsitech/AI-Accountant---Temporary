@@ -114,8 +114,8 @@ def _choices(row: Transaction, rows: Sequence[Transaction], payee: str, account_
         plain = Memory(payee=payee, direction=row.direction, account_code=account_code, how="correction", id=_TRIED,
                        made_at=_NEWEST)
         lines = [tx for tx in lines if memory.matches(plain, tx)]
-    own = {w for w in memory.choice_words(row.description) - set(payee.split()) - matching._IGNORED
-           - matching.CHOICE_NOISE if payee or len(w) >= memory.KEYWORD_LENGTH}
+    told = memory.choice_words(row.description) - set(payee.split()) - matching._IGNORED - matching.CHOICE_NOISE
+    own = {w for w in told if payee or len(w) >= memory.KEYWORD_LENGTH}
     held: Counter = Counter()
     elsewhere: Counter = Counter()   # held by another of the payee's lines on another account
     settled = {was or row.account_code, account_code}
