@@ -5,11 +5,11 @@ from __future__ import annotations
 
 import datetime as dt
 import re
-from typing import Iterable, Optional, Sequence
+from typing import Iterable, Mapping, Optional, Sequence
 
 from . import accounts, payees
 from .errors import InvalidInput
-from .models import BusinessSettings, Direction, Memory, MemoryDraft, Transaction
+from .models import BusinessSettings, Memory, MemoryDraft, Transaction
 
 # The shortest word a memory matches on: a word of one letter starts a word of nearly every line.
 SHORTEST_WORD = 2
@@ -35,15 +35,23 @@ def choice_words(text: Optional[str]) -> frozenset[str]:
     return frozenset(t for t in line_tokens(text) if len(t) > 2 and not any(c.isdigit() for c in t))
 
 
-def matches(m: Memory, tx: Transaction) -> bool:
-    """Whether the memory codes the line: its direction fits; its payee, if it has one, is the line's whole payee
-    (after payee_key: "TROOLI LTD" and "Trooli Limited" are both "trooli"; spacing doesn't matter: "mcdonald s" is
-    "MCDONALDS") or, for a line with no payee, a run of
-    whole words of its description; and each of its words starts a word of the description ("longcroft" fits
-    "Longcroft1301", "pay" fits "PAYJUNE"). The whole name, not a word inside it: the learning test on the
-    workbooks showed "tide" catching every "... Tide Card" line, "angel" catching "DEBORAH ANGEL" and initials
-    matching inside other names."""
+def _on(m: Memory, tx: Transaction, default_bank: Optional[str]) -> bool:
+    """Whether the line is on the memory's bank or card, if it keeps one: the line's own, or, for a line that names
+    none, the client's default bank (default_bank). A line whose bank can't be told is on no memory's."""
+    return m.bank_account is None or m.bank_account == (tx.bank_account or default_bank)
+
+
+def matches(m: Memory, tx: Transaction, default_bank: Optional[str] = None) -> bool:
+    """Whether the memory codes the line: its direction fits; the line is on the memory's bank or card, if it keeps
+    one (default_bank: the client's default bank, the bank of a line that names none); its payee, if it has one, is
+    the line's whole payee (after payee_key: "TROOLI LTD" and "Trooli Limited" are both "trooli"; spacing doesn't
+    matter: "mcdonald s" is "MCDONALDS") or, for a line with no payee, a run of whole words of its description; and
+    each of its words starts a word of the description ("longcroft" fits "Longcroft1301", "pay" fits "PAYJUNE"). The
+    whole name, not a word inside it: the learning test on the workbooks showed "tide" catching every "... Tide Card"
+    line, "angel" catching "DEBORAH ANGEL" and initials matching inside other names."""
     if m.direction is not None and m.direction != tx.direction:
+        return False
+    if not _on(m, tx, default_bank):
         return False
     tokens = line_tokens(tx.description)
     if m.payee:
@@ -62,9 +70,10 @@ def _starts(tokens: Sequence[str]) -> frozenset[str]:
     return frozenset(t[:k] for t in tokens for k in range(1, len(t) + 1))
 
 
-def _fits(m: Memory, direction: Direction, starts: frozenset[str]) -> bool:
-    """Whether a line of that direction, with those starts of words (_starts), fits the memory's direction and words."""
-    return (m.direction is None or m.direction == direction) and all(w in starts for w in m.words)
+def _fits(m: Memory, tx: Transaction, default_bank: Optional[str], starts: frozenset[str]) -> bool:
+    """Whether the line, with those starts of words (_starts), fits the memory's direction, bank and words."""
+    return ((m.direction is None or m.direction == tx.direction) and _on(m, tx, default_bank)
+            and all(w in starts for w in m.words))
 
 
 def _in_words(payee: str, tokens: Sequence[str]) -> bool:
@@ -92,10 +101,11 @@ def _rank(m: Memory) -> tuple[int, str, int]:
     return specificity(m), m.made_at, m.id
 
 
-def pick(memories: Iterable[Memory], tx: Transaction) -> Optional[Memory]:
+def pick(memories: Iterable[Memory], tx: Transaction, default_bank: Optional[str] = None) -> Optional[Memory]:
     """The memory that codes the line: of those that match, the most specific, of those the newest, and of two made in
-    the same second the one made last. Tries each memory; Index finds the same one with a lookup."""
-    return max((m for m in memories if matches(m, tx)), key=_rank, default=None)
+    the same second the one made last. Tries each memory; Index finds the same one with a lookup. default_bank: the
+    client's default bank, the bank of a line that names none."""
+    return max((m for m in memories if matches(m, tx, default_bank)), key=_rank, default=None)
 
 
 class Index:
@@ -103,9 +113,10 @@ class Index:
     (spec section 7: a lookup per line; trying 330 memories on each of 7,800 lines took 8.6 seconds a
     recalculation): payee memories by their payee with the spaces taken out (spacing doesn't matter, as matches has
     it), rules on words alone by their longest word, and the line's words split into tokens once. pick gives what the
-    module's pick gives for the same memories."""
+    module's pick gives for the same memories and default bank (the client's: a line's that names none)."""
 
-    def __init__(self, memories: Iterable[Memory]):
+    def __init__(self, memories: Iterable[Memory], default_bank: Optional[str] = None):
+        self._default_bank = default_bank
         self._by_payee: dict[str, list[Memory]] = {}
         self._by_word: dict[str, list[Memory]] = {}
         self._everywhere: list[Memory] = []   # neither payee nor words: check refuses one, but one would match all
@@ -136,7 +147,7 @@ class Index:
                 w for w in starts if w in self._by_word)
             found += [m for w in keys for m in self._by_word[w]]
         found += self._everywhere
-        return max((m for m in found if _fits(m, tx.direction, starts)), key=_rank, default=None)
+        return max((m for m in found if _fits(m, tx, self._default_bank, starts)), key=_rank, default=None)
 
     def _runs(self, tokens: Sequence[str]) -> set[str]:
         """The line's runs of whole words, each joined without spaces, no longer than the longest payee kept: a payee a
@@ -197,17 +208,23 @@ class Memories:
         """The memory that codes the line, of those that code a line of its day (pick), looked up in their Index."""
         at = self.closed_at(tx.date)
         if at not in self._indexes:
-            self._indexes[at] = Index(self.on(tx.date))
+            self._indexes[at] = Index(self.on(tx.date), self._settings.bank_account)
         return self._indexes[at].pick(tx)
 
 
-def describe(m: MemoryDraft) -> str:
+def describe(m: MemoryDraft, banks: Optional[Mapping[str, str]] = None) -> str:
     """What a memory matches, as people read it: "TROOLI", "D SMALLMAN mentioning roof", "lines mentioning
-    longcroft". The one place that says it: the line a memory codes, the change log and the memory list."""
+    longcroft", and, for one kept for one bank or card, which ("lines mentioning received on Company Credit Card",
+    named from banks, the client's bank and card names by code). The one place that says it: the line a memory codes,
+    the change log and the memory list."""
     words = " and ".join(m.words)
     if m.payee and words:
-        return f"{m.payee.upper()} mentioning {words}"
-    return m.payee.upper() if m.payee else f"lines mentioning {words}"
+        said = f"{m.payee.upper()} mentioning {words}"
+    else:
+        said = m.payee.upper() if m.payee else f"lines mentioning {words}"
+    if m.bank_account:
+        said += f" on {(banks or {}).get(m.bank_account) or f'account {m.bank_account}'}"
+    return said
 
 
 # Names the reader gives lines of many different kinds: a bank's charges and interest, transfers, card payments. A
@@ -273,10 +290,10 @@ def check(draft: MemoryDraft, settings: BusinessSettings) -> None:
     """Refuse what can't be remembered, with a plain sentence: a rule with neither payee nor words (it would code
     every line); a word of one letter (it starts a word of nearly every line); a rule on words alone with no word of
     KEYWORD_LENGTH or more ("dd", "fp", "ref" start words of lines of every kind, so it would recode nearly every line
-    in both directions; with a payee, "pay" is fine); an account that isn't in the chart; Suspense; one of the
-    client's own banks or cards, or any bank or card account; an owner's account the business type can't use; and a
-    payee that sells everything, is paid for many different things (HMRC) or is a name on many different kinds of
-    line ("Bank", the client's own bank: too_wide), unless the rule has words to narrow it."""
+    in both directions; with a payee, "pay" is fine); an account lines can't be remembered as going to
+    (check_account); a bank or card to keep it for that isn't one of the client's; and a payee that sells everything,
+    is paid for many different things (HMRC) or is a name on many different kinds of line ("Bank", the client's own
+    bank: too_wide), unless the rule has words to narrow it."""
     for word in draft.words:
         if not re.fullmatch(r"[a-z0-9]+", word):
             raise InvalidInput(f"'{word}' can't be a word to match: each is one run of lowercase letters or digits.")
@@ -288,6 +305,9 @@ def check(draft: MemoryDraft, settings: BusinessSettings) -> None:
         raise InvalidInput(f"A memory with no payee needs a word of {KEYWORD_LENGTH} or more letters or digits: "
                            f"shorter ones, like '{draft.words[0]}', start words in lines of every kind.")
     check_account(draft.account_code, settings)
+    if draft.bank_account is not None and draft.bank_account not in settings.bank_accounts:
+        raise InvalidInput(f"Account {draft.bank_account} isn't one of this client's banks or cards, so a memory "
+                           "can't be kept for its lines.")
     wide = too_wide(draft.payee, settings)
     if wide and not draft.words:
         raise InvalidInput(wide)

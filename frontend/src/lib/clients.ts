@@ -208,6 +208,7 @@ export interface MemoryDraft {
   payee: string              // as written on the row; '' for a rule on words alone
   words: string[]            // each the start of a word in the line's description; lower case
   direction: 'in' | 'out' | null   // null: a line either way (a payee's refunds are coded where its charges go)
+  bank_account?: string | null     // the bank or card whose lines it codes; none: every one's
   account_code: string
   how: MemoryHow
   from_row?: number | null   // the row it was made from
@@ -259,6 +260,8 @@ export interface RememberOffer {
   overlaps: MemoryView[]     // the memories whose lines it would take; each one's lines is its own total
   refused: string | null     // why no payee rule can be made (no payee, a shop that sells everything): words only
   current: MemoryView | null // the memory that codes the row now, or would but for the person
+  bank_account?: string | null   // the row's bank or card: a rule on words alone made from it codes that one's lines
+  bank_name?: string | null
 }
 
 const send = (method: string, body: unknown): RequestInit => ({

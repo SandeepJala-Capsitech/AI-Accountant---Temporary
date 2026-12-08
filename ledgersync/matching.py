@@ -1283,7 +1283,7 @@ def _remembered(rows: list[Transaction], settings: BusinessSettings, paired: set
         checked = normalise(tx.model_copy(update={"account_code": found.account_code, "account_chosen": True,
                                                   "issues": kept}), settings)
         out[n] = checked.model_copy(update={"remembered_by": found.id, "issues": checked.issues + [
-            issue("remembered", _as_remembered(found), "info")]})
+            issue("remembered", _as_remembered(found, settings), "info")]})
     return out
 
 
@@ -1293,11 +1293,12 @@ def _names_another_account(tx: Transaction, settings: BusinessSettings) -> bool:
     return bool(set(_numbers_named(tx, settings)) - {tx.bank_account or settings.bank_account})
 
 
-def _as_remembered(found: Memory) -> str:
-    """What a line a memory coded says: when the memory was made, what it matches and where it codes it ("Coded as you
-    said on 12 Nov 2026: TROOLI → Telephone and Internet.")."""
+def _as_remembered(found: Memory, settings: BusinessSettings) -> str:
+    """What a line a memory coded says: when the memory was made, what it matches (its bank or card named as the
+    client names it) and where it codes it ("Coded as you said on 12 Nov 2026: TROOLI → Telephone and Internet.")."""
     made = dt.date.fromisoformat(found.made_at[:10])
-    return f"Coded as you said on {long_date(made)}: {memory.describe(found)} → {BY_CODE[found.account_code].name}."
+    return (f"Coded as you said on {long_date(made)}: {memory.describe(found, settings.bank_names)} → "
+            f"{BY_CODE[found.account_code].name}.")
 
 
 def _without_payroll(rows: list[Transaction]) -> list[Transaction]:

@@ -230,3 +230,37 @@ test('what Always would do beyond this line names the accounts its lines are on 
                                  'Suspense (2) and Office Stationery (1).')
   assert.equal(reachText(offer({ lines: 0, from_accounts: [] })), '')
 })
+
+// In-app test G4 (8 Dec 2026): "lines mentioning received", made from a card's "PAYMENT RECEIVED - THANK YOU", would
+// have taken a customer's payment in on the current account.
+test('a rule on words alone made from a line is kept for the line’s bank or card, and says so', () => {
+  const card = offer({ payee: '', account_name: 'Inter-company Loans', direction: 'in', bank_account: '1240',
+                       bank_name: 'Company Credit Card' })
+  assert.equal(promptText(card, '3D Planning', ['interco']),
+               'Always code lines mentioning interco on Company Credit Card to Inter-company Loans for 3D Planning?')
+  assert.equal(rememberedText(card, ['interco']),
+               'Remembered: lines mentioning interco on Company Credit Card go to Inter-company Loans.')
+  assert.deepEqual(draftFrom(card, 7, 'correction', ['interco']),
+                   { payee: '', words: ['interco'], direction: 'in', account_code: '7502', how: 'correction', from_row: 7,
+                     bank_account: '1240' })
+  // A payee's rule is for every bank, as before.
+  const trooli = offer({ bank_account: '1200', bank_name: 'Current Account' })
+  assert.equal(draftFrom(trooli, 7, 'correction', []).bank_account, undefined)
+  assert.equal(rememberedText(trooli), 'Remembered: TROOLI LTD lines go to Telephone and Internet.')
+})
+
+test('updating a rule on words alone keeps its bank, or takes the line’s when it was kept for every bank', () => {
+  const card = offer({ bank_account: '1240', bank_name: 'Company Credit Card' })
+  const words = view({ payee: '', words: ['interco'], description: 'lines mentioning interco' })
+  assert.equal(updateDraft(words, card, 7, 'correction').bank_account, '1240')
+  assert.equal(updateDraft({ ...words, bank_account: '1200' }, card, 7, 'correction').bank_account, '1200')
+  assert.equal(updateDraft(view(), card, 7, 'correction').bank_account, undefined)   // a payee's: every bank
+})
+
+test('a memory made by hand can be kept for one bank or card, and its preview asks for that', () => {
+  const draft = handDraft('', 'longcroft', '2330', undefined, null, '1240')
+  assert.equal(draft.bank_account, '1240')
+  assert.deepEqual([...new URLSearchParams(previewQuery(draft))],
+                   [['account_code', '2330'], ['words', 'longcroft'], ['bank_account', '1240']])
+  assert.equal(handDraft('', 'longcroft', '2330', undefined, null, '').bank_account, undefined)   // any account
+})

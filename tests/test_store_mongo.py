@@ -561,3 +561,17 @@ def test_a_memory_that_replaces_another_forgets_it(mongo_store):
     assert [m.id for m in memories] == [old.id, new.id]
     assert memories[0].forgotten_at == new.made_at and memories[1].forgotten_at is None
     assert mongo_store.revision(client.id) == before + 1
+
+
+def test_a_memory_keeps_the_bank_it_is_for_and_an_old_one_is_for_every_bank(mongo_store):
+    # In-app test G4: a memory on words alone made from a line keeps the line's bank or card.
+    client = mongo_store.create_client(CUBE)
+    card = mongo_store.add_memory(client.id, MemoryDraft(words=("received",), direction="in", account_code="2330",
+                                                         made_by="user", how="correction", bank_account="1240"))
+    assert card.bank_account == "1240"
+    assert mongo_store.get_client(client.id).memories == [card]
+    # A memory kept before memories had a bank (no bank_account in the client's document) is for every bank.
+    stored = card.model_dump(mode="json", exclude={"bank_account"})
+    mongo_store.db.clients.update_one({"id": client.id}, {"$push": {"memories": {**stored, "id": card.id + 1}}})
+    old = mongo_store.get_client(client.id).memories[1]
+    assert (old.id, old.bank_account, old.words) == (card.id + 1, None, ("received",))

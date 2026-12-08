@@ -400,3 +400,56 @@ def test_an_offer_that_recodes_no_other_line_comes_from_no_account(api):
     cid = add(client)
     ids = manual(client, cid, trooli(0))
     assert offer(client, cid, ids["t0"], "7502")["from_accounts"] == []
+
+
+# ─── G4 (in-app test, 8 Dec 2026): a words-only memory made from a line reached the other accounts' lines ─────────
+
+CARD_CO = {**CUBE, "name": "Card Co Ltd", "bank_accounts": [
+    {"name": "Current Account", "kind": "current", "code": "1200"},
+    {"name": "Company Credit Card", "kind": "credit_card", "code": "1240"}]}
+
+
+def upload(client, cid, bank, *rows):
+    """Lines added by hand to one of the client's banks or cards."""
+    resp = client.post(f"/api/clients/{cid}/uploads", json={"transactions": [{**r, "bank_account": bank} for r in rows]})
+    assert resp.status_code == 201, resp.text
+    return {r["document_ref"]: r["id"] for r in resp.json()["transactions"]}
+
+
+def test_a_memory_on_words_alone_made_from_a_line_codes_only_that_banks_lines(api):
+    # 3D Planning's Amex: "lines mentioning received" made from the card's "PAYMENT RECEIVED - THANK YOU" would have
+    # moved a customer's FASTER PAYMENT RECEIVED on the current account from Sales to Inter-company Loans.
+    client = api()
+    resp = client.post("/api/clients", json=CARD_CO)
+    assert resp.status_code == 201, resp.text
+    cid = resp.json()["id"]
+    card = upload(client, cid, "1240",
+                  line("thanks", "04-10", "PAYMENT RECEIVED - THANK YOU", "", "500.00", "9998", "in"),
+                  line("thanks2", "05-10", "PAYMENT RECEIVED - THANK YOU", "", "450.00", "9998", "in"))
+    current = upload(client, cid, "1200",
+                     line("inv", "05-02", "FASTER PAYMENT RECEIVED REF INV 1043", "", "1200.00", "4000", "in"))
+    recode(client, cid, card["thanks"], "2330")
+    found = offer(client, cid, card["thanks"], "2330", "received")
+    assert (found["bank_account"], found["bank_name"]) == ("1240", "Company Credit Card")
+    assert (found["lines"], found["from_accounts"]) == (1, [{"code": "9998", "name": "Suspense", "lines": 1}])
+    made = remember(client, cid, payee="", words=["received"], direction="in", account_code="2330",
+                    from_row=card["thanks"], bank_account="1240")
+    assert made["bank_account"] == "1240"
+    rows = ledger_rows(client, cid)
+    assert (rows["thanks2"]["account_code"], rows["thanks2"]["remembered_by"]) == ("2330", made["id"])
+    assert (rows["inv"]["account_code"], rows["inv"]["remembered_by"]) == ("4000", None)
+    [view] = client.get(f"/api/clients/{cid}/years/{YEAR}/memories").json()
+    assert view["description"] == "lines mentioning received on Company Credit Card"
+    assert offer(client, cid, current["inv"], "4000")["bank_account"] == "1200"
+
+
+def test_a_memory_made_by_hand_can_be_kept_for_one_bank(api):
+    client = api()
+    resp = client.post("/api/clients", json=CARD_CO)
+    cid = resp.json()["id"]
+    upload(client, cid, "1240", line("c", "05-02", "LONGCROFT VAN HIRE", "", "60.00", "7504"))
+    upload(client, cid, "1200", line("b", "05-03", "LONGCROFT RENT", "", "900.00", "7504"))
+    both = preview(client, cid, words=["longcroft"], account_code="2330").json()
+    card = preview(client, cid, words=["longcroft"], account_code="2330", bank_account="1240").json()
+    assert (both["lines"], card["lines"]) == (2, 1)
+    assert card["description"] == "lines mentioning longcroft on Company Credit Card"

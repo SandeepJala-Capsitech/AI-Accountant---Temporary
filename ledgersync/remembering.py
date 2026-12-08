@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import datetime as dt
 from collections import Counter
-from typing import Iterable, Optional, Sequence
+from typing import Iterable, Mapping, Optional, Sequence
 
 from . import books, ledger, matching, memory, payees
 from .accounts import BY_CODE
@@ -32,9 +32,20 @@ def _account_name(code: str) -> str:
     return found.name if found else code
 
 
-def summary(verb: str, m: Memory) -> str:
-    """The change log's line for a memory made or forgotten: "Remembered: TROOLI → Telephone and Internet"."""
-    return f"{verb}: {memory.describe(m)} → {_account_name(m.account_code)}"
+def summary(verb: str, m: Memory, banks: Optional[Mapping[str, str]] = None) -> str:
+    """The change log's line for a memory made or forgotten: "Remembered: TROOLI → Telephone and Internet" (banks: the
+    client's bank and card names by code, naming the one a memory is kept for)."""
+    return f"{verb}: {memory.describe(m, banks)} → {_account_name(m.account_code)}"
+
+
+def bank_names(store: MongoStore, client_id: int) -> dict[str, str]:
+    """The client's bank and card accounts' names by code, as a memory kept for one of them is described."""
+    return {a.code: a.name for a in store.get_client(client_id).bank_accounts}
+
+
+def _bank_of(tx: Transaction, settings: BusinessSettings) -> str:
+    """The line's bank or card: its own, or the client's default bank for a line that names none."""
+    return tx.bank_account or settings.bank_account
 
 
 def _open(tx: Transaction, kept: memory.Memories) -> bool:
@@ -62,11 +73,14 @@ def view(m: Memory, rows: Sequence[Transaction], settings: BusinessSettings,
     to another account. kept: the client's memories by year (memory.Memories), when the caller has them already."""
     kept = kept or memory.Memories(settings)
     coded = [tx for tx in rows if tx.remembered_by == m.id]
-    overlaps = sorted({o.id for tx in coded for o in kept.on(tx.date) if o.id != m.id and memory.matches(o, tx)})
+    default = settings.bank_account
+    overlaps = sorted({o.id for tx in coded for o in kept.on(tx.date)
+                       if o.id != m.id and memory.matches(o, tx, default)})
     overridden = 0 if m.forgotten_at else sum(
         1 for tx in rows if _persons(tx) and _codable(tx) and tx.account_code != m.account_code
-        and any(o.id == m.id for o in kept.on(tx.date)) and memory.matches(m, tx))
-    return MemoryView(**m.model_dump(), description=memory.describe(m), account_name=_account_name(m.account_code),
+        and any(o.id == m.id for o in kept.on(tx.date)) and memory.matches(m, tx, default))
+    return MemoryView(**m.model_dump(), description=memory.describe(m, settings.bank_names),
+                      account_name=_account_name(m.account_code),
                       lines=len(coded), overlaps=overlaps, overridden=overridden)
 
 
@@ -163,9 +177,11 @@ def offer(store: MongoStore, client_id: int, row_id: int, account_code: str,
     are the client's other open-year lines it would recode: those it would code (not a person's, a transfer both
     statements show, or a till's cash) that aren't on that account already, with the accounts they are on now
     (from_accounts), and the words offered rank first those that keep the lines the app coded elsewhere out
-    (_choices). The memory takes the row's direction: a
-    payee that both pays and charges the client (a bank's interest and its fees, Stripe, PayPal, HMRC) would
-    otherwise have one booked as the other with no question; a supplier's refund is left to the reader's coding.
+    (_choices). The memory takes the row's direction: a payee that both pays and charges the client (a bank's
+    interest and its fees, Stripe, PayPal, HMRC) would otherwise have one booked as the other with no question; a
+    supplier's refund is left to the reader's coding. A rule on words alone is kept for the row's bank or card only
+    (bank_account, named as bank_name): made from a card's "PAYMENT RECEIVED - THANK YOU", it would otherwise take a
+    customer's payment in on the current account.
     NotFound for an unknown client or row; InvalidInput for a row that isn't a bank or card line, or an account or
     words that can't be remembered."""
     b = books._books(store, client_id)
@@ -180,8 +196,9 @@ def offer(store: MongoStore, client_id: int, row_id: int, account_code: str,
     payee = (row.counterparty or "").strip() if key else ""
     wide = memory.too_wide(payee, settings) if payee else None
     refused = NO_PAYEE if not payee else wide if wide and not words else None
+    bank = _bank_of(row, settings)
     draft = MemoryDraft(payee=payee, words=words, direction=row.direction, account_code=account_code,
-                        how="correction", from_row=row_id)
+                        how="correction", from_row=row_id, bank_account=None if payee else bank)
     recoded, overlaps = [], []
     if words or refused is None:   # a rule can be made: a payee rule, or one on the words alone
         memory.check(draft, settings)
@@ -193,7 +210,8 @@ def offer(store: MongoStore, client_id: int, row_id: int, account_code: str,
                          words_choices=_choices(row, rows, key, account_code, settings,
                                                 _as_the_app_had_it(b, k, row)), lines=len(recoded),
                          from_accounts=_from_accounts(recoded, rows), overlaps=overlaps, refused=refused,
-                         current=_current(row, rows, settings))
+                         current=_current(row, rows, settings), bank_account=bank,
+                         bank_name=settings.bank_names.get(bank))
 
 
 def _current(row: Transaction, rows: Sequence[Transaction], settings: BusinessSettings) -> Optional[MemoryView]:
@@ -203,7 +221,7 @@ def _current(row: Transaction, rows: Sequence[Transaction], settings: BusinessSe
     if row.remembered_by is not None:
         current = next((m for m in in_use if m.id == row.remembered_by), None)
     elif row.account_chosen and _codable(row) and _open(row, memory.Memories(settings)):
-        current = memory.pick(in_use, row)
+        current = memory.pick(in_use, row, settings.bank_account)
     return view(current, rows, settings) if current else None
 
 
@@ -237,7 +255,8 @@ def preview(store: MongoStore, client_id: int, draft: MemoryDraft) -> MemoryPrev
     rows, _ = books._matched(b, settings)
     recoded, overlaps = _trial(b, settings, rows, draft)
     shown = draft.model_copy(update={"payee": memory.payee_key(draft.payee)})
-    return MemoryPreview(description=memory.describe(shown), account_name=_account_name(draft.account_code),
+    return MemoryPreview(description=memory.describe(shown, settings.bank_names),
+                         account_name=_account_name(draft.account_code),
                          lines=len(recoded), overlaps=overlaps)
 
 
@@ -248,9 +267,9 @@ def forget(store: MongoStore, client_id: int, memory_id: int) -> Memory:
     return store.forget_memory(client_id, memory_id)
 
 
-def _logged(made: Memory, reason: str) -> str:
+def _logged(made: Memory, reason: str, banks: Mapping[str, str]) -> str:
     """The change log's line for a memory made in the chat, with what the person said."""
-    line = summary("Remembered in the chat", made)
+    line = summary("Remembered in the chat", made, banks)
     return f"{line}. {reason.strip()}" if reason.strip() else line
 
 
@@ -264,8 +283,9 @@ def _update(store: MongoStore, client_id: int, row_id: int, account_code: str, w
     account_code, as the pages' Update the memory makes it: it matches what that one matched, its payee, words and
     direction, with the person's own words in place of its words only when they give some; and how many of the
     client's other open-year lines it would recode. Built from the row instead, a narrow memory ("D SMALLMAN
-    mentioning roof") would become a wide one (final review I1). InvalidInput when replaces isn't the memory in use
-    that codes the row, or the memory can't be remembered."""
+    mentioning roof") would become a wide one (final review I1). A rule on words alone keeps its bank or card, or,
+    kept for every bank before memories had one, takes the row's, as the pages' Update does. InvalidInput when
+    replaces isn't the memory in use that codes the row, or the memory can't be remembered."""
     b = books._books(store, client_id)
     k = _place(b, row_id)
     settings = b.settings
@@ -273,8 +293,10 @@ def _update(store: MongoStore, client_id: int, row_id: int, account_code: str, w
     current = _current(rows[k], rows, settings)
     if current is None or current.id != replaces:
         raise InvalidInput("Only the memory that codes this line can be replaced, and none with that number does.")
+    bank = current.bank_account or (None if current.payee else _bank_of(rows[k], settings))
     draft = MemoryDraft(payee=current.payee, words=words or current.words, direction=current.direction,
-                        account_code=account_code, how="chat", made_by="user", from_row=row_id, replaces=replaces)
+                        account_code=account_code, how="chat", made_by="user", from_row=row_id, replaces=replaces,
+                        bank_account=bank)
     memory.check(draft, settings)
     recoded, _ = _trial(b, settings, rows, draft, keep=k)
     return draft, len(recoded)
@@ -296,25 +318,27 @@ def remember_in_chat(store: MongoStore, records, client_id: int, row_id: int, ac
                 return {"status": "refused", "why": found.refused}
             current = found.current
             if current and current.account_code == account_code:
-                return {"status": "refused", "why": f"{memory.describe(current)} already codes this line to "
+                return {"status": "refused", "why": f"{current.description} already codes this line to "
                                                     f"{found.account_name}."}
             if current:
                 return {"status": "ask", "memory_id": current.id,
-                        "note": f"{memory.describe(current)} already codes this line to {current.account_name}. Ask "
+                        "note": f"{current.description} already codes this line to {current.account_name}. Ask "
                                 "the person: update the memory to the new account, or change just this line? To "
                                 f"update it, call again with replaces={current.id}; for just this line, use "
                                 "edit_row."}
             draft = MemoryDraft(payee=found.payee, words=words, direction=found.direction, account_code=account_code,
-                                how="chat", made_by="user", from_row=row_id)
+                                how="chat", made_by="user", from_row=row_id,
+                                bank_account=None if found.payee else found.bank_account)
             lines = found.lines
         else:
             draft, lines = _update(store, client_id, row_id, account_code, words, replaces)
         made = make(store, client_id, draft)
     except InvalidInput as e:
         return {"status": "refused", "why": str(e)}
+    banks = bank_names(store, client_id)
     records.add_change(ChangeDraft(client_id=client_id, year_start=None, actor="user", kind="memory_made",
-                                   row_ids=[row_id], in_chat=True, summary=_logged(made, reason)))
-    return {"status": "remembered", "memory_id": made.id, "summary": summary("Remembered", made),
+                                   row_ids=[row_id], in_chat=True, summary=_logged(made, reason, banks)))
+    return {"status": "remembered", "memory_id": made.id, "summary": summary("Remembered", made, banks),
             "note": f"Remembered. It will recode {_lines(lines)} of this client's open years "
                     f"to {_account_name(account_code)}." + (f" It takes the place of memory {replaces}." if replaces
                                                              else "")}

@@ -8,17 +8,19 @@ import { longDate } from './ledger.ts'
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
 // The lines a rule codes: a payee's ("TROOLI LTD lines"), narrowed by words ("D SMALLMAN lines mentioning roof"), or
-// any line mentioning the words, for a line that names no payee.
-const linesOf = (payee: string, words: string[]) => {
+// any line of the bank or card mentioning the words, for a line that names no payee ("lines mentioning interco on
+// Company Credit Card").
+const linesOf = (payee: string, words: string[], bank?: string | null) => {
   const mentioning = words.length ? ` mentioning ${words.join(' and ')}` : ''
-  return payee ? `${payee} lines${mentioning}` : `lines${mentioning}`
+  return payee ? `${payee} lines${mentioning}` : `lines${mentioning}${bank ? ` on ${bank}` : ''}`
 }
 
 // The question Always answers: "Always code payments to TROOLI LTD as Telephone and Internet for Avanti?" (money from
 // it, for a line coming in), the direction the memory codes. words: those chosen to narrow the rule. A rule on words
-// alone ("Always code lines mentioning longcroft to …") codes either way.
+// alone ("Always code lines mentioning longcroft on Company Credit Card to …") codes the lines of the row's bank or
+// card only.
 export const promptText = (offer: RememberOffer, client: string, words: string[] = []) => {
-  if (!offer.payee) return `Always code ${linesOf('', words)} to ${offer.account_name} for ${client}?`
+  if (!offer.payee) return `Always code ${linesOf('', words, offer.bank_name)} to ${offer.account_name} for ${client}?`
   const mentioning = words.length ? ` mentioning ${words.join(' and ')}` : ''
   const who = offer.direction === 'out' ? `payments to ${offer.payee}${mentioning}`
     : offer.direction === 'in' ? `money from ${offer.payee}${mentioning}` : linesOf(offer.payee, words)
@@ -65,7 +67,7 @@ export const contradictionText = (current: MemoryView, account: string) =>
 
 // What Always did, said in its place once the memory is kept.
 export const rememberedText = (offer: RememberOffer, words: string[] = []) =>
-  `Remembered: ${linesOf(offer.payee, words)} go to ${offer.account_name}.`
+  `Remembered: ${linesOf(offer.payee, words, offer.bank_name)} go to ${offer.account_name}.`
 
 // What Update the memory did.
 export const updatedText = (current: MemoryView, account: string) =>
@@ -75,28 +77,37 @@ export const updatedText = (current: MemoryView, account: string) =>
 // the new memory would take, so none is given.
 export const overlapText = (other: MemoryView) => `Also matched by: ${other.description} → ${other.account_name}`
 
+// The bank or card a draft is kept for, when it is kept for one; none says every bank.
+const onBank = (bank?: string | null) => (bank ? { bank_account: bank } : {})
+
 // The memory Always makes: the row's payee as written (the server normalises it), the words chosen, in the
 // direction of the row, since a payee that both pays and charges the client (a bank's interest and fees, Stripe,
-// HMRC) would otherwise have one booked as the other.
+// HMRC) would otherwise have one booked as the other. A rule on words alone is kept for the row's bank or card.
 export const draftFrom = (offer: RememberOffer, rowId: number, how: 'correction' | 'question', words: string[]): MemoryDraft =>
-  ({ payee: offer.payee, words, direction: offer.direction, account_code: offer.account_code, how, from_row: rowId })
+  ({ payee: offer.payee, words, direction: offer.direction, account_code: offer.account_code, how, from_row: rowId,
+     ...onBank(offer.payee ? null : offer.bank_account) })
 
-// Update the memory: it matches what it did, codes to the account the person chose, and takes the old one's place.
+// Update the memory: it matches what it did, codes to the account the person chose, and takes the old one's place. A
+// rule on words alone keeps its bank or card, or, kept for every bank before memories had one, takes the line's.
 export const updateDraft = (current: MemoryView, offer: RememberOffer, rowId: number,
                             how: 'correction' | 'question'): MemoryDraft =>
   ({ payee: current.payee, words: [...current.words], direction: current.direction, account_code: offer.account_code,
-     how, from_row: rowId, replaces: current.id })
+     how, from_row: rowId, replaces: current.id,
+     ...onBank(current.bank_account ?? (current.payee ? null : offer.bank_account)) })
+
 
 // A memory made by hand on the list: the payee as typed, the words split on spaces or commas (lower case, the way the
-// server keeps them), in either direction. replaces: the memory a change takes the place of.
+// server keeps them), in either direction, on any bank or the one chosen. replaces: the memory a change takes the
+// place of.
 export const handDraft = (payee: string, words: string, account: string, replaces?: number,
-                          direction: MemoryDraft['direction'] = null): MemoryDraft => ({
+                          direction: MemoryDraft['direction'] = null, bank = ''): MemoryDraft => ({
   payee: payee.trim(),
   words: words.split(/[\s,]+/).filter(Boolean).map(w => w.toLowerCase()),
   direction,   // a change keeps the memory's direction; the form has no field for it
   account_code: account,
   how: 'by_hand',
   ...(replaces === undefined ? {} : { replaces }),
+  ...onBank(bank),
 })
 
 // What a memory made by hand would do, said before it is saved (the form's first press): the open years' lines it
@@ -105,13 +116,15 @@ export const previewText = (p: MemoryPreview) => p.lines > 0
   ? `This will recode ${plural(p.lines, 'line', 'lines')} of the open years to ${p.account_name}.`
   : `No line of the open years changes now: lines like these will go to ${p.account_name} as they come.`
 
-// The preview's query: the draft as the server checks it, leaving out a payee, direction or memory replaced it hasn't.
+// The preview's query: the draft as the server checks it, leaving out a payee, direction, memory replaced or bank it
+// hasn't.
 export const previewQuery = (d: MemoryDraft) => String(new URLSearchParams([
   ['account_code', d.account_code],
   ...(d.payee ? [['payee', d.payee]] : []),
   ...d.words.map(w => ['words', w]),
   ...(d.direction ? [['direction', d.direction]] : []),
   ...(d.replaces != null ? [['replaces', String(d.replaces)]] : []),
+  ...(d.bank_account ? [['bank_account', d.bank_account]] : []),
 ]))
 
 // The question a page is asking about a line just coded (the prompt after a change): the row as the year now has it,

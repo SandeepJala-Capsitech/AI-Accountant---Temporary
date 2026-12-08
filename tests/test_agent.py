@@ -1331,9 +1331,37 @@ def test_updating_a_memory_in_the_chat_keeps_what_it_matches(mongo_store, deps, 
 
 
 @pytest.mark.mongo
+def test_a_rule_on_words_alone_made_in_the_chat_keeps_the_lines_bank(mongo_store, deps):
+    # In-app test G4: a rule on words alone made from a card's line took the current account's lines too.
+    from ledgersync import books, ledger
+    from ledgersync.models import BankAccount
+    cid = ledger.add_client(mongo_store, ClientFields(
+        name="Card Co Ltd", business_type="limited_company", contact_name="Ann", first_year_end=dt.date(2027, 3, 31),
+        bank_accounts=[BankAccount(name="Current", kind="current", code="1200"),
+                       BankAccount(name="Company Credit Card", kind="credit_card", code="1240")])).id
+    line = dict(date=dt.date(2026, 10, 1), gross=Decimal("60.00"), account_code="7504", document_type="statement")
+    add_rows(mongo_store, cid, row(**line, description="LONGCROFT VAN HIRE"), row(**line, description="LONGCROFT VAN"),
+             year_start=YEAR, bank_account="1240")
+    add_rows(mongo_store, cid, row(**line, description="LONGCROFT RENT"), year_start=YEAR, bank_account="1200")
+    hire, van, rent = (r.id for r in mongo_store.rows(cid))
+    result = remembering.remember_in_chat(mongo_store, deps.records, cid, hire, "2330", words=["longcroft"])
+    assert result["status"] == "remembered" and "1 other line" in result["note"]
+    assert result["summary"] == "Remembered: lines mentioning longcroft on Company Credit Card → Inter-company Loans"
+    made = mongo_store.get_client(cid).memories[-1]
+    assert (made.payee, made.words, made.bank_account) == ("", ("longcroft",), "1240")
+    coded = {r.id: r.account_code for r in books.ledger(mongo_store, cid, YEAR).transactions}
+    assert coded == {hire: "2330", van: "2330", rent: "7504"}
+    # Updated in the chat, it keeps its bank.
+    result = remembering.remember_in_chat(mongo_store, deps.records, cid, van, "2320", replaces=made.id)
+    assert result["status"] == "remembered"
+    assert mongo_store.get_client(cid).memories[-1].bank_account == "1240"
+
+
+@pytest.mark.mongo
 def test_remember_coding_replaces_only_the_memory_that_codes_the_line(mongo_store, deps, acme):
     first, second = _two_trooli_lines(mongo_store, acme)
-    unrelated = remembering.make(mongo_store, acme, MemoryDraft(payee="Other Supplier Co", account_code="7400", how="by_hand"))
+    unrelated = remembering.make(mongo_store, acme, MemoryDraft(payee="Other Supplier Co", account_code="7400",
+                                                                how="by_hand"))
     result = remembering.remember_in_chat(mongo_store, deps.records, acme, first, "7502", replaces=unrelated.id)
     assert result["status"] == "refused" and "codes this line" in result["why"]
     assert [m.id for m in mongo_store.get_client(acme).memories] == [unrelated.id]

@@ -91,10 +91,13 @@ class Issue(BaseModel):
 
 class MemoryDraft(BaseModel):
     """What a person asks the client to remember: lines from this payee (as written; memory.payee_key normalises it)
-    and/or with these words in their description are coded to this account from now on."""
+    and/or with these words in their description, on this bank or card or any, are coded to this account from now
+    on."""
     payee: str = ""                                # "" for a keyword rule
     words: tuple[str, ...] = ()                    # lowercase; each the start of a word in the line's description
     direction: Optional[Direction] = None          # None: a line either way
+    bank_account: Optional[str] = None             # the bank or card whose lines it codes; None: every one's (a
+                                                   # rule on words alone made from a line keeps the line's)
     account_code: str
     made_by: str = "user"                          # who made it, as the change log names its actor
     how: Literal["correction", "question", "chat", "by_hand", "imported"]
@@ -153,6 +156,8 @@ class RememberOffer(BaseModel):
     overlaps: list[MemoryView] = Field(default_factory=list)
     refused: Optional[str] = None                  # why no payee rule can be made: no payee, or a shop that sells all
     current: Optional[MemoryView] = None           # the memory that codes the row now, or would but for a person
+    bank_account: Optional[str] = None             # the row's bank or card: a rule on words alone made from it is
+    bank_name: Optional[str] = None                # kept for that one's lines only
 
 
 class ClosedPeriod(BaseModel):

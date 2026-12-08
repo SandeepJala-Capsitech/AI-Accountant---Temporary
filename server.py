@@ -844,13 +844,14 @@ def create_app(settings: Optional[Settings] = None, *, model_client=None, store:
 
     @app.get("/api/clients/{client_id}/memories/preview", response_model=MemoryPreview)
     def preview_memory(client_id: int, account_code: str, payee: str = "", words: Optional[list[str]] = Query(None),
-                       direction: Optional[Direction] = None, replaces: Optional[int] = None):
+                       direction: Optional[Direction] = None, replaces: Optional[int] = None,
+                       bank_account: Optional[str] = None):
         """What a memory made by hand would do before it is kept (remembering.preview): the open-year lines it would
         recode and the memories whose lines those are. Read-only: the list's form shows it, then saves on a second
-        press."""
+        press. bank_account: the bank or card whose lines alone it codes, if the form names one."""
         return remembering.preview(store, client_id, MemoryDraft(
             payee=payee, words=tuple(words or ()), direction=direction, account_code=account_code, how="by_hand",
-            replaces=replaces))
+            replaces=replaces, bank_account=bank_account or None))
 
     @app.get("/api/clients/{client_id}/years/{start}/memories", response_model=list[MemoryView])
     def year_memories(client_id: int, start: dt.date):
@@ -864,7 +865,8 @@ def create_app(settings: Optional[Settings] = None, *, model_client=None, store:
         sign-in names no person, so its maker is "user", as the change log has it."""
         from_our_pages(x_ledgersync)
         made = remembering.make(store, client_id, draft.model_copy(update={"made_by": "user"}))
-        after.add_task(changed, client_id, "memory_made", remembering.summary("Remembered", made),
+        after.add_task(changed, client_id, "memory_made",
+                       remembering.summary("Remembered", made, remembering.bank_names(store, client_id)),
                        row_ids=[made.from_row] if made.from_row is not None else [],
                        before={"replaces": made.replaces} if made.replaces is not None else None,
                        after=made.model_dump(mode="json"))
@@ -876,7 +878,8 @@ def create_app(settings: Optional[Settings] = None, *, model_client=None, store:
         """Forgets a memory: its lines go back to the model's coding as every open year is settled again."""
         from_our_pages(x_ledgersync)
         gone = remembering.forget(store, client_id, memory_id)
-        after.add_task(changed, client_id, "memory_forgotten", remembering.summary("Forgot", gone),
+        after.add_task(changed, client_id, "memory_forgotten",
+                       remembering.summary("Forgot", gone, remembering.bank_names(store, client_id)),
                        before=gone.model_dump(mode="json", exclude={"forgotten_at"}),
                        after={"forgotten_at": gone.forgotten_at})
         return gone

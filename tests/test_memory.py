@@ -278,3 +278,49 @@ def test_a_memory_refuses_what_the_rows_edit_refuses_for_the_same_client(mongo_s
                 pass
         offered = ledger._choosable_codes(client)
         assert allowed == offered - set(settings.bank_accounts) - accounts.ALL_BANK_CODES - {accounts.SUSPENSE}
+
+
+# ─── G4 (in-app test, 8 Dec 2026): a words-only memory made from a card line reached the current account's lines ──
+
+CARD = BusinessSettings(business_type="limited_company", bank_accounts=("1200", "1240"), bank_account="1200",
+                        bank_names={"1200": "Current Account", "1240": "Company Credit Card"})
+
+
+def test_a_memory_on_one_bank_matches_only_that_banks_lines():
+    m = mem(words=("received",)).model_copy(update={"bank_account": "1240"})
+    on_card = line("PAYMENT RECEIVED - THANK YOU").model_copy(update={"bank_account": "1240"})
+    on_current = line("FASTER PAYMENT RECEIVED REF INV 1043").model_copy(update={"bank_account": "1200"})
+    unsaid = line("FASTER PAYMENT RECEIVED REF INV 1044")   # no bank of its own: the client's default bank's
+    assert memory.matches(m, on_card, "1200")
+    assert not memory.matches(m, on_current, "1200")
+    assert not memory.matches(m, unsaid, "1200")
+    assert memory.matches(m.model_copy(update={"bank_account": "1200"}), unsaid, "1200")
+    assert memory.matches(mem(words=("received",)), on_current, "1200")   # no bank: every bank's lines, as before
+    assert memory.pick([m], on_current, "1200") is None
+    assert memory.Index([m], "1200").pick(on_current) is None
+    assert memory.Index([m], "1200").pick(on_card).id == m.id
+
+
+def test_the_index_picks_what_pick_picks_when_memories_keep_a_bank():
+    memories, lines = _generated(seed=11)
+    banks = ("1200", "1240", None)
+    memories = [m.model_copy(update={"bank_account": banks[m.id % 3]}) for m in memories]
+    lines = [tx.model_copy(update={"bank_account": banks[n % 3]}) for n, tx in enumerate(lines)]
+    index = memory.Index(memories, "1200")
+    assert [(index.pick(tx) or mem(0)).id for tx in lines] == [(memory.pick(memories, tx, "1200") or mem(0)).id
+                                                              for tx in lines]
+
+
+def test_a_memory_on_one_bank_says_so():
+    words = MemoryDraft(words=("received",), account_code="2330", how="correction", bank_account="1240")
+    assert memory.describe(words, CARD.bank_names) == "lines mentioning received on Company Credit Card"
+    assert memory.describe(words) == "lines mentioning received on account 1240"
+    assert memory.describe(words.model_copy(update={"bank_account": None})) == "lines mentioning received"
+    assert memory.describe(words.model_copy(update={"payee": "trooli", "words": ()}), CARD.bank_names) == \
+        "TROOLI on Company Credit Card"
+
+
+def test_a_memory_can_be_kept_only_for_one_of_the_clients_banks():
+    memory.check(MemoryDraft(words=("longcroft",), account_code="2330", how="by_hand", bank_account="1240"), CARD)
+    with pytest.raises(InvalidInput, match="isn't one of this client's"):
+        memory.check(MemoryDraft(words=("longcroft",), account_code="2330", how="by_hand", bank_account="1210"), CARD)
