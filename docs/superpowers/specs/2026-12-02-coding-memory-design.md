@@ -183,10 +183,12 @@ Only on a person's word, never on the model's or the AI review's own judgement.
   - the words offered come first when they split the payee's lines by account: those the payee's other lines on an
     account other than the row's own (as the app had it) and the one chosen lack, then those more lines hold (G2);
   - no word of web, card or payment noise is offered ("www", "gbr", "amzn", "received": `matching.CHOICE_NOISE`),
-    and for a shop that sells everything or a name on many kinds of line only words at most half its lines hold;
-    the page chooses no word for the person (G3);
+    and for a shop that sells everything only words at most half its lines hold (HMRC and a name on many kinds of
+    line are offered every other word: the word that tells a kind of "Bank" line apart is often one most of them
+    hold, "discounting" on 301 of Green Courier's 391); the page chooses no word for the person (G3);
   - a keyword rule made from a line is kept for that line's bank or card: "lines mentioning interco on Company
-    Credit Card" (G4). By hand, the form's "On" chooses any account or one bank or card.
+    Credit Card" (G4). Update the memory keeps the memory's own bank, or none. By hand, the form's "On" chooses any
+    account or one bank or card.
 - **Answering a question about an account** (the to-do list's account questions): the answer offers the same
   Always / Just this once.
 - **In the chat**: when the person says "always" or "from now on", the agent makes the memory (a new tool,
@@ -209,8 +211,9 @@ Each of these is a change in the log (`memory_made`, actor `user`), so the upkee
   the row stays the person's (a person's choice wins).
 - A memory whose lines a person has overridden more than once is listed as "often overridden" on the memory list.
   From the second time, the line's own question says so too ("People have coded its lines otherwise 5 times.",
-  counted over the open years, this line among them) and offers a third answer, **Forget this memory** (the person's
-  change of the line stands). Green Courier's "Bank" memory was overridden 62 times in three months (in-app test G5).
+  counted over the open years, this line among them) and offers a third answer, **Forget this memory**, which asks
+  first, as the row's Forget does ("Forget the memory TROOLI → Telephone and Internet? Its 12 lines go back to how
+  they were read."); the person's change of the line stands. Green Courier's "Bank" memory was overridden 62 times in three months (in-app test G5).
 
 ### 6. Firm-wide hints
 

@@ -15,6 +15,11 @@ matches takes its account. Later lines the app coded to one of the client's own 
 protects those from memories when both statements show them (paired), so they are left out and counted as
 skipped_transfers (a one-sided transfer isn't protected in the app, so this is a little kind to memories).
 
+The company's settings carry its banks' codes but not their names (settings_for), so memory.check's refusal of a
+payee that is the client's own bank or card provider ("REVOLUT" for a client banking with Revolut) doesn't apply here,
+as it does in the app (eval.memory_in_app): with the names it would also refuse 2102's "revolut" (in) and 4green1red's
+"tide" (in). Generic banking names ("bank") are refused here as in the app.
+
 changed_without_memory is 0 by construction (a line no memory matches keeps the app's account), so it checks the
 harness, not the app. What a memory does to a line through matching's other rules (HMRC, unmatched transfers, VAT) is
 not measured here. Separately, re-matching all 13 companies offline with no memories changed nothing.
@@ -154,7 +159,8 @@ def learn(lines: list[dict], year_start: dt.date, settings: BusinessSettings, fi
 
 
 def settings_for(client: dict) -> BusinessSettings:
-    """The company's settings from its client.json: its bank and card accounts (app_code) and business type."""
+    """The company's settings from its client.json: its bank and card accounts (app_code) and business type; not the
+    accounts' names, so a payee that is the client's own bank isn't refused (the module docstring)."""
     codes = tuple(b["app_code"] for b in client.get("bank_accounts", []))
     return BusinessSettings(business_name=client.get("name", ""), business_type=client.get("business_type"),
                             bank_accounts=codes or ("1200",), bank_account=(codes or ("1200",))[0])
