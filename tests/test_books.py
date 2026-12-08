@@ -1119,3 +1119,22 @@ def test_forgetting_a_memory_asks_again_what_the_line_asks(store, acme):
     assert asks() == ("7504", False)
     store.forget_memory(acme, memory.id)
     assert asks() == ("9998", True)
+
+
+def test_the_offer_counts_how_often_people_coded_its_memorys_lines_otherwise_in_the_open_years(store, acme):
+    # In-app test G5: 62 conflicts in three months at Green Courier came from one memory, each asked afresh. The prompt
+    # now says how often people have coded the memory's lines otherwise, over the open years (a closed year's lines
+    # are coded as it closed, and can't be changed now).
+    from ledgersync import remembering
+    add_rows(store, acme, *troolis(date(2025, 6, 1), date(2026, 5, 1), date(2026, 6, 1), date(2026, 7, 1)),
+             bank_account="1200")
+    closed, first, second, third = (r.id for r in store.rows(acme))
+    memory = troolis_memory(store, acme)
+    ledger.change_row(store, acme, closed, RowPatch(account_code="7504"))   # coded otherwise in a year now closed
+    books.close(store, acme, YEAR_1)
+    ledger.change_row(store, acme, first, RowPatch(account_code="7504"))
+    found = remembering.offer(store, acme, first, "7504")
+    assert (found.current.id, found.current.overridden, found.current.lines) == (memory.id, 1, 2)
+    ledger.change_row(store, acme, second, RowPatch(account_code="7504"))
+    found = remembering.offer(store, acme, second, "7504")
+    assert (found.current.overridden, found.current.lines) == (2, 1)   # this line and the other; not the closed year's

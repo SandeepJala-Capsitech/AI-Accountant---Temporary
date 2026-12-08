@@ -3,10 +3,10 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import { useClientYear } from '@/components/ClientYearContext'
 import { ApiError } from '@/lib/api'
-import { makeMemory, rememberOffer, type MemoryDraft, type RememberOffer, type SavedRow } from '@/lib/clients'
+import { forgetMemory, makeMemory, rememberOffer, type MemoryDraft, type RememberOffer, type SavedRow } from '@/lib/clients'
 import {
-  canKeep, contradictionText, draftFrom, linesChoices, overlapText, promptText, reachText, rememberedText, updateDraft,
-  updatedText,
+  canKeep, contradictionText, draftFrom, forgottenText, linesChoices, overlapText, overriddenOften, promptText, reachText,
+  rememberedText, updateDraft, updatedText,
 } from '@/lib/remember'
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -24,7 +24,8 @@ export interface Asking {
 // can be narrowed to those mentioning a word. A payee no rule can be made for on its own (a shop that sells
 // everything, a name on many kinds of line, or no payee at all) says why, and offers only a rule on words, which the
 // person picks (none is chosen for them), or nothing. A line a memory codes asks
-// whether to update the memory or change just this line. An account no memory can keep (a bank, Suspense) asks nothing.
+// whether to update the memory or change just this line, and, once people have coded its lines otherwise often, says
+// how often and offers to forget it. An account no memory can keep (a bank, Suspense) asks nothing.
 // Shown away from the row (named), it names the line first.
 export default function RememberPrompt({ asking, named = false, done: answered = '', onDone, onClose }: {
   asking: Asking
@@ -71,20 +72,22 @@ export default function RememberPrompt({ asking, named = false, done: answered =
     return () => { current = false }
   }, [client.id, row.id, account, wordsKey])
 
-  const keep = async (draft: MemoryDraft, said: string) => {
+  // Keeps a memory, or forgets one, then reads the year again: the memory recodes (or gives back) its lines.
+  const act = async (done: () => Promise<unknown>, said: string) => {
     setWorking(true)
     setError('')
     try {
-      await makeMemory(client.id, draft)
+      await done()
       setDone(said)
       onDone(said)
-      await reload()   // the memory recodes the payee's other lines
+      await reload()
     } catch (e) {
       setError(message(e))
     } finally {
       setWorking(false)
     }
   }
+  const keep = (draft: MemoryDraft, said: string) => act(() => makeMemory(client.id, draft), said)
 
   const box = (children: ReactNode) => (
     <div className="remember-prompt" role="group" aria-label="Remember this coding">
@@ -113,6 +116,12 @@ export default function RememberPrompt({ asking, named = false, done: answered =
           {working ? 'Saving…' : 'Update the memory'}
         </button>
         <button type="button" className="btn btn-small" disabled={working} onClick={onClose}>Just this line</button>
+        {overriddenOften(current) && (
+          <button type="button" className="btn btn-small" disabled={working}
+                  onClick={() => act(() => forgetMemory(client.id, current.id), forgottenText(current, first.account_name))}>
+            Forget this memory
+          </button>
+        )}
       </span>
     </>))
   }

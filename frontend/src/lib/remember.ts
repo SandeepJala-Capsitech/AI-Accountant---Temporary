@@ -60,10 +60,26 @@ export const reachText = (offer: RememberOffer) => offer.lines > 0
   ? `That’s this line ${linesText(offer.lines)} in the open years${fromText(offer.from_accounts)}.`
   : ''
 
-// A line a memory codes, which a person coded to another account: change the memory, or keep the line apart from it.
-export const contradictionText = (current: MemoryView, account: string) =>
-  `This line is coded from memory (${current.description} → ${current.account_name}). ` +
-  `Update the memory to ${account}, or just this line?`
+// A person who codes its lines otherwise this often is telling the memory it is wrong (MemoryView.overridden).
+const OFTEN = 2
+
+// Whether people keep coding the memory's lines otherwise: the prompt says how often and offers to forget it.
+export const overriddenOften = (m: Pick<MemoryView, 'overridden'>) => m.overridden >= OFTEN
+
+// A line a memory codes, which a person coded to another account: change the memory, or keep the line apart from it;
+// and, once people have coded its lines otherwise often (this line among them), how often, and forget it.
+export const contradictionText = (current: MemoryView, account: string) => {
+  const memory = `This line is coded from memory (${current.description} → ${current.account_name}).`
+  return overriddenOften(current)
+    ? `${memory} People have coded its lines otherwise ${plural(current.overridden, 'time', 'times')}. ` +
+      `Update the memory to ${account}, just this line, or forget the memory?`
+    : `${memory} Update the memory to ${account}, or just this line?`
+}
+
+// What Forget this memory did: the person's change of the line stands.
+export const forgottenText = (current: MemoryView, account: string) =>
+  `Forgot: ${current.description} → ${current.account_name}. Its lines go back to how they were read; ` +
+  `this line stays on ${account}.`
 
 // What Always did, said in its place once the memory is kept.
 export const rememberedText = (offer: RememberOffer, words: string[] = []) =>
@@ -164,14 +180,11 @@ export function memoryHeading(memories: MemoryView[]): string {
   return `Coding memory: ${plural(used.length, 'memory', 'memories')}, coding ${plural(lines, 'line', 'lines')} this year`
 }
 
-// A person who codes its lines otherwise this often is telling the memory it is wrong (MemoryView.overridden).
-const OFTEN = 2
-
 // What the list says beside a memory: forgotten, often overridden, or matching lines another memory codes too.
 export function memoryMarks(m: MemoryView, all: MemoryView[]): string[] {
   if (m.forgotten_at) return [`Forgotten on ${longDate(m.forgotten_at.slice(0, 10))}`]
   const others = m.overlaps.flatMap(id => all.filter(o => o.id === id).map(o => o.description))
-  return [...(m.overridden >= OFTEN ? ['Often overridden'] : []),
+  return [...(overriddenOften(m) ? ['Often overridden'] : []),
           ...(others.length ? [`Overlaps with ${others.join(', ')}`] : [])]
 }
 

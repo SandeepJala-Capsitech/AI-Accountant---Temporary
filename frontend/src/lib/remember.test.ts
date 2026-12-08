@@ -5,7 +5,7 @@ import type { MemoryPreview, MemoryView, RememberOffer } from './clients.ts'
 import {
   accountToRemember, canKeep, contradictionText, directionText, draftFrom, forgetQuestion, handDraft, askingAfter, linesChoices,
   linesText, madeText, memoryHeading, memoryMarks, overlapText, previewQuery, previewText, promptText, rememberedText,
-  reachText, updateDraft, updatedText,
+  forgottenText, overriddenOften, reachText, updateDraft, updatedText,
 } from './remember.ts'
 
 const offer = (change: Partial<RememberOffer> = {}): RememberOffer => ({
@@ -263,4 +263,21 @@ test('a memory made by hand can be kept for one bank or card, and its preview as
   assert.deepEqual([...new URLSearchParams(previewQuery(draft))],
                    [['account_code', '2330'], ['words', 'longcroft'], ['bank_account', '1240']])
   assert.equal(handDraft('', 'longcroft', '2330', undefined, null, '').bank_account, undefined)   // any account
+})
+
+// In-app test G5 (8 Dec 2026): 62 conflicts in three months at Green Courier came from one memory, each asked afresh,
+// and the prompt never said the memory kept being overridden.
+test('a memory people keep coding otherwise says how often, and can be forgotten from the line', () => {
+  const bank = view({ description: 'BANK', account_name: 'Professional Fees', overridden: 5 })
+  assert.equal(contradictionText(bank, 'Bank Charges'),
+               'This line is coded from memory (BANK → Professional Fees). People have coded its lines otherwise 5 ' +
+               'times. Update the memory to Bank Charges, just this line, or forget the memory?')
+  assert.equal(overriddenOften(bank), true)
+  assert.equal(overriddenOften(view({ overridden: 2 })), true)
+  assert.equal(overriddenOften(view({ overridden: 1 })), false)   // this line alone: asked as before
+  assert.equal(contradictionText(view({ overridden: 1 }), 'Office Stationery'),
+               'This line is coded from memory (TROOLI LTD → Telephone and Internet). Update the memory to Office ' +
+               'Stationery, or just this line?')
+  assert.equal(forgottenText(bank, 'Bank Charges'),
+               'Forgot: BANK → Professional Fees. Its lines go back to how they were read; this line stays on Bank Charges.')
 })

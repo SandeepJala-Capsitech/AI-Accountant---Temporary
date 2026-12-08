@@ -215,14 +215,18 @@ def offer(store: MongoStore, client_id: int, row_id: int, account_code: str,
 
 
 def _current(row: Transaction, rows: Sequence[Transaction], settings: BusinessSettings) -> Optional[MemoryView]:
-    """The memory in use that codes the row, or, for an open-year line a person has just coded otherwise, would."""
+    """The memory in use that codes the row, or, for an open-year line a person has just coded otherwise, would; as
+    the list shows it, counted over the open years' lines (those a memory made or changed now codes): the lines it
+    codes, and how often people have coded its lines otherwise, this line among them, which the prompt says from
+    the second time (a closed year's lines are coded as it closed)."""
     in_use = memory.in_force(settings.memories)
+    kept = memory.Memories(settings)
     current: Optional[Memory] = None
     if row.remembered_by is not None:
         current = next((m for m in in_use if m.id == row.remembered_by), None)
-    elif row.account_chosen and _codable(row) and _open(row, memory.Memories(settings)):
+    elif row.account_chosen and _codable(row) and _open(row, kept):
         current = memory.pick(in_use, row, settings.bank_account)
-    return view(current, rows, settings) if current else None
+    return view(current, [tx for tx in rows if _open(tx, kept)], settings, kept) if current else None
 
 
 def _checked(draft: MemoryDraft, settings: BusinessSettings) -> MemoryDraft:

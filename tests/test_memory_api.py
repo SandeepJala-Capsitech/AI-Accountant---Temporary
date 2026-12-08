@@ -453,3 +453,17 @@ def test_a_memory_made_by_hand_can_be_kept_for_one_bank(api):
     card = preview(client, cid, words=["longcroft"], account_code="2330", bank_account="1240").json()
     assert (both["lines"], card["lines"]) == (2, 1)
     assert card["description"] == "lines mentioning longcroft on Company Credit Card"
+
+
+# ─── G5 (in-app test, 8 Dec 2026): "Just this line" never said how often a memory is overridden ──────────────────
+
+def test_the_offer_says_how_often_people_coded_the_memorys_lines_otherwise(api):
+    client = api()
+    cid = add(client)
+    ids = manual(client, cid, *[trooli(n) for n in range(5)])
+    made = remember(client, cid, payee="TROOLI LTD", account_code="7502")
+    recode(client, cid, ids["t1"], "7504")
+    assert offer(client, cid, ids["t1"], "7504")["current"]["overridden"] == 1
+    recode(client, cid, ids["t2"], "7600")
+    found = offer(client, cid, ids["t2"], "7600")
+    assert (found["current"]["id"], found["current"]["overridden"], found["current"]["lines"]) == (made["id"], 2, 3)
