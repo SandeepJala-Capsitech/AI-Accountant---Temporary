@@ -40,6 +40,7 @@ export default function RememberPrompt({ asking, named = false, done: answered =
   const [words, setWords] = useState<string[]>([])                  // the words chosen to narrow the rule
   const [narrowed, setNarrowed] = useState<{ words: string; offer: RememberOffer } | null>(null)   // its offer
   const [working, setWorking] = useState(false)
+  const [forgetting, setForgetting] = useState(false)               // the memory is being forgotten
   const [done, setDone] = useState(answered)
   const [error, setError] = useState('')
   const wordsKey = words.join(' ')
@@ -113,13 +114,17 @@ export default function RememberPrompt({ asking, named = false, done: answered =
       <span className="issue-actions">
         <button type="button" className="btn btn-small btn-primary" disabled={working}
                 onClick={() => keep(updateDraft(current, first, row.id, how), updatedText(current, first.account_name))}>
-          {working ? 'Saving…' : 'Update the memory'}
+          {working && !forgetting ? 'Saving…' : 'Update the memory'}
         </button>
         <button type="button" className="btn btn-small" disabled={working} onClick={onClose}>Just this line</button>
         {overriddenOften(current) && (
           <button type="button" className="btn btn-small" disabled={working}
-                  onClick={() => act(() => forgetMemory(client.id, current.id), forgottenText(current, first.account_name))}>
-            Forget this memory
+                  onClick={async () => {
+                    setForgetting(true)
+                    await act(() => forgetMemory(client.id, current.id), forgottenText(current, first.account_name))
+                    setForgetting(false)
+                  }}>
+            {forgetting ? 'Forgetting…' : 'Forget this memory'}
           </button>
         )}
       </span>
