@@ -207,3 +207,35 @@ def test_a_short_word_is_fine_beside_a_payee_or_a_longer_word():
     memory.check(draft(payee="M MELONI", words=("pay",)), SETTINGS)
     memory.check(draft(payee="", words=("dd", "rent")), SETTINGS)   # "rent" narrows it
     memory.check(draft(payee="", words=("1301",)), SETTINGS)
+
+
+# ─── G1 (in-app test, 8 Dec 2026): a generic payee name made a payee-wide memory of hundreds of lines ─────────────
+
+REVOLUT = BusinessSettings(business_type="limited_company", bank_accounts=("1200", "1240"),
+                           bank_names={"1200": "Revolut Business", "1240": "Amex Platinum 1234"})
+
+
+@pytest.mark.parametrize("payee", ["Bank", "BANK", "Transfer", "Card", "Direct Debit", "Faster Payment", "Interest",
+                                   "Charges", "Unknown"])
+def test_a_generic_banking_name_is_too_wide_for_a_memory_without_words(payee):
+    # Green Courier: the reader named 391 lines "Bank"; one Always on a VAT charge moved 348 of them off Bank Charges.
+    assert memory.too_wide(payee, SETTINGS) == (f"{payee} is a name on many different kinds of line, so a memory for "
+                                                "it needs words that tell this kind apart.")
+    with pytest.raises(InvalidInput, match="many different kinds of line"):
+        memory.check(draft(payee=payee), SETTINGS)
+    memory.check(draft(payee=payee, words=("discounting",)), SETTINGS)
+
+
+def test_the_clients_own_bank_or_card_provider_is_too_wide_for_a_memory_without_words():
+    for payee in ("REVOLUT", "Revolut Ltd", "AMEX"):
+        with pytest.raises(InvalidInput, match="many different kinds of line"):
+            memory.check(draft(payee=payee), REVOLUT)
+    memory.check(draft(payee="REVOLUT", words=("usdt",)), REVOLUT)
+    memory.check(draft(payee="REVOLUT"), SETTINGS)   # another client, banking elsewhere: an ordinary payee
+
+
+def test_a_name_that_only_starts_with_a_banking_word_is_an_ordinary_payee():
+    assert memory.too_wide("Bank of Scotland Mortgage", REVOLUT) is None
+    memory.check(draft(payee="Bank of Scotland Mortgage", account="2300"), REVOLUT)
+    assert memory.too_wide("Revolut Trading Partners", REVOLUT) is None   # the whole name, not a word inside it
+    assert memory.too_wide("TROOLI", REVOLUT) is None

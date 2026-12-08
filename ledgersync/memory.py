@@ -210,15 +210,54 @@ def describe(m: MemoryDraft) -> str:
     return m.payee.upper() if m.payee else f"lines mentioning {words}"
 
 
-def too_wide(payee: str) -> Optional[str]:
-    """Why a payee's memory needs words, in a sentence: it sells everything (Amazon, PayPal) or is paid for many
-    different things (HMRC), so one account for all its lines would be wrong for most; None for anyone else."""
+# Names the reader gives lines of many different kinds: a bank's charges and interest, transfers, card payments. A
+# payee whose whole name is one of these says nothing of what the line is for: Green Courier's reader named 391 lines
+# "Bank" (discounting charges, service charges, VAT on the bank's fees, transfers), and one Always on a VAT charge
+# moved 348 of them off Bank Charges (in-app test, 8 Dec 2026).
+GENERIC_NAMES = frozenset({"bank", "transfer", "card", "payment", "payments", "direct debit", "standing order",
+                           "faster payment", "bill payment", "online banking", "cash", "cheque", "deposit",
+                           "withdrawal", "interest", "charge", "charges", "fee", "fees", "refund", "sundry", "unknown",
+                           "other"})
+_GENERIC_KEYS = frozenset(name.replace(" ", "") for name in GENERIC_NAMES)
+_GENERIC_WORDS = frozenset(word for name in GENERIC_NAMES for word in name.split())
+
+
+def _own_banks(settings: Optional[BusinessSettings]) -> frozenset[str]:
+    """The client's own banks and card providers as payee keys, spaces taken out (as matches compares payees): each
+    word of its bank and card accounts' names but the generic ones and those with a digit ("revolut" and "business"
+    of "Revolut Business 1234"), and those words together ("revolutbusiness"). A payee with one of these names is the
+    bank itself: its fees, its interest, its loans and the money moved through it."""
+    keys: set[str] = set()
+    for name in (settings.bank_names.values() if settings else ()):
+        words = [w for w in payee_key(name).split() if w not in _GENERIC_WORDS and not any(c.isdigit() for c in w)]
+        keys.update(words)
+        if words:
+            keys.add("".join(words))
+    return frozenset(keys)
+
+
+def many_kinds(payee: Optional[str], settings: Optional[BusinessSettings] = None) -> bool:
+    """Whether the payee's whole name is one the lines of many different kinds carry: a generic banking word or phrase
+    ("Bank", "Transfer", "Direct Debit"), or one of the client's own banks or card providers ("REVOLUT" for a client
+    banking with Revolut Business; "Revolut Ltd" too). The whole name only: "Bank of Scotland Mortgage" is a payee."""
+    key = payee_key(payee).replace(" ", "")
+    return bool(key) and (key in _GENERIC_KEYS or key in _own_banks(settings))
+
+
+def too_wide(payee: str, settings: Optional[BusinessSettings] = None) -> Optional[str]:
+    """Why a payee's memory needs words, in a sentence: it sells everything (Amazon, PayPal), is paid for many
+    different things (HMRC), or is a name on many different kinds of line (many_kinds: "Bank", the client's own bank),
+    so one account for all its lines would be wrong for most; None for anyone else. settings: the client's, whose
+    bank and card names many_kinds reads."""
     shop = payees.sells_everything(payee)
     if shop:
         return f"{shop} sells everything, so a memory for it needs a word to narrow it, like 'kindle'."
     many = payees.paid_for_many_things(payee)
     if many:
         return f"{many} is paid for many different things, so a memory for it needs words that tell this kind apart."
+    if many_kinds(payee, settings):
+        return (f"{payee.strip()} is a name on many different kinds of line, so a memory for it needs words that tell "
+                "this kind apart.")
     return None
 
 
@@ -228,8 +267,8 @@ def check(draft: MemoryDraft, settings: BusinessSettings) -> None:
     KEYWORD_LENGTH or more ("dd", "fp", "ref" start words of lines of every kind, so it would recode nearly every line
     in both directions; with a payee, "pay" is fine); an account that isn't in the chart; Suspense; one of the
     client's own banks or cards, or any bank or card account; an owner's account the business type can't use; and a
-    payee that sells everything or is paid for many different things (HMRC), unless the rule has words to narrow
-    it."""
+    payee that sells everything, is paid for many different things (HMRC) or is a name on many different kinds of
+    line ("Bank", the client's own bank: too_wide), unless the rule has words to narrow it."""
     for word in draft.words:
         if not re.fullmatch(r"[a-z0-9]+", word):
             raise InvalidInput(f"'{word}' can't be a word to match: each is one run of lowercase letters or digits.")
@@ -241,7 +280,7 @@ def check(draft: MemoryDraft, settings: BusinessSettings) -> None:
         raise InvalidInput(f"A memory with no payee needs a word of {KEYWORD_LENGTH} or more letters or digits: "
                            f"shorter ones, like '{draft.words[0]}', start words in lines of every kind.")
     check_account(draft.account_code, settings)
-    wide = too_wide(draft.payee)
+    wide = too_wide(draft.payee, settings)
     if wide and not draft.words:
         raise InvalidInput(wide)
 

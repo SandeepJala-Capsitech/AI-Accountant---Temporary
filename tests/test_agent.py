@@ -1333,7 +1333,7 @@ def test_updating_a_memory_in_the_chat_keeps_what_it_matches(mongo_store, deps, 
 @pytest.mark.mongo
 def test_remember_coding_replaces_only_the_memory_that_codes_the_line(mongo_store, deps, acme):
     first, second = _two_trooli_lines(mongo_store, acme)
-    unrelated = remembering.make(mongo_store, acme, MemoryDraft(payee="Other Co", account_code="7400", how="by_hand"))
+    unrelated = remembering.make(mongo_store, acme, MemoryDraft(payee="Other Supplier Co", account_code="7400", how="by_hand"))
     result = remembering.remember_in_chat(mongo_store, deps.records, acme, first, "7502", replaces=unrelated.id)
     assert result["status"] == "refused" and "codes this line" in result["why"]
     assert [m.id for m in mongo_store.get_client(acme).memories] == [unrelated.id]

@@ -146,7 +146,7 @@ def offer(store: MongoStore, client_id: int, row_id: int, account_code: str,
     words = words_of(words)
     key = memory.payee_key(row.counterparty)
     payee = (row.counterparty or "").strip() if key else ""
-    wide = memory.too_wide(payee) if payee else None
+    wide = memory.too_wide(payee, settings) if payee else None
     refused = NO_PAYEE if not payee else wide if wide and not words else None
     draft = MemoryDraft(payee=payee, words=words, direction=row.direction, account_code=account_code,
                         how="correction", from_row=row_id)

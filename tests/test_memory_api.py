@@ -295,3 +295,16 @@ def test_a_line_with_no_payee_is_offered_only_words_a_rule_on_words_alone_can_re
                  line("b", "06-02", "LONGCROFT VAN", "", "600.00", "7504"),
                  line("c", "07-02", "CARD PAYMENT TO SHELL", "", "60.00", "7400"))
     assert offer(client, cid, ids["a"], "2330")["words_choices"] == [["longcroft"], ["hire"]]
+
+
+def test_the_offer_refuses_a_payee_rule_for_a_name_on_many_kinds_of_line(api):
+    # In-app test G1: Green Courier's reader named 391 lines "Bank"; Always on one VAT charge recoded 348 of them.
+    client = api()
+    cid = add(client)
+    ids = manual(client, cid, line("v", "05-02", "V.A.T. Charge (S)", "Bank", "12.00", "7901"),
+                 line("d1", "06-02", "Discounting Charge", "Bank", "40.00", "7901"),
+                 line("d2", "07-02", "Discounting Charge", "Bank", "41.00", "7901"))
+    found = offer(client, cid, ids["v"], "7603")
+    assert found["refused"] == ("Bank is a name on many different kinds of line, so a memory for it needs words that "
+                                "tell this kind apart.")
+    assert found["lines"] == 0
