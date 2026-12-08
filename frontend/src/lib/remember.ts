@@ -76,6 +76,15 @@ export const contradictionText = (current: MemoryView, account: string) => {
     : `${memory} Update the memory to ${account}, or just this line?`
 }
 
+// Forget this memory, on a line it codes that a person coded otherwise, asks first, as the row's Forget does: which
+// memory, and how many of its lines (the open years', this one no longer among them) go back to how they were read.
+export const forgetFromLineQuestion = (current: MemoryView) => {
+  const memory = `Forget the memory ${current.description} → ${current.account_name}?`
+  if (current.lines === 0) return `${memory} It codes no other line now.`
+  return current.lines === 1 ? `${memory} Its 1 line goes back to how it was read.`
+    : `${memory} Its ${current.lines} lines go back to how they were read.`
+}
+
 // What Forget this memory did: the person's change of the line stands.
 export const forgottenText = (current: MemoryView, account: string) =>
   `Forgot: ${current.description} → ${current.account_name}. Its lines go back to how they were read; ` +
@@ -103,13 +112,12 @@ export const draftFrom = (offer: RememberOffer, rowId: number, how: 'correction'
   ({ payee: offer.payee, words, direction: offer.direction, account_code: offer.account_code, how, from_row: rowId,
      ...onBank(offer.payee ? null : offer.bank_account) })
 
-// Update the memory: it matches what it did, codes to the account the person chose, and takes the old one's place. A
-// rule on words alone keeps its bank or card, or, kept for every bank before memories had one, takes the line's.
+// Update the memory: it matches what it did (its payee, words, direction and bank or card, or every bank's lines),
+// codes to the account the person chose, and takes the old one's place.
 export const updateDraft = (current: MemoryView, offer: RememberOffer, rowId: number,
                             how: 'correction' | 'question'): MemoryDraft =>
   ({ payee: current.payee, words: [...current.words], direction: current.direction, account_code: offer.account_code,
-     how, from_row: rowId, replaces: current.id,
-     ...onBank(current.bank_account ?? (current.payee ? null : offer.bank_account)) })
+     how, from_row: rowId, replaces: current.id, ...onBank(current.bank_account) })
 
 
 // A memory made by hand on the list: the payee as typed, the words split on spaces or commas (lower case, the way the

@@ -5,7 +5,7 @@ import type { MemoryPreview, MemoryView, RememberOffer } from './clients.ts'
 import {
   accountToRemember, canKeep, contradictionText, directionText, draftFrom, forgetQuestion, handDraft, askingAfter, linesChoices,
   linesText, madeText, memoryHeading, memoryMarks, overlapText, previewQuery, previewText, promptText, rememberedText,
-  forgottenText, overriddenOften, reachText, updateDraft, updatedText,
+  forgetFromLineQuestion, forgottenText, overriddenOften, reachText, updateDraft, updatedText,
 } from './remember.ts'
 
 const offer = (change: Partial<RememberOffer> = {}): RememberOffer => ({
@@ -249,10 +249,12 @@ test('a rule on words alone made from a line is kept for the line’s bank or ca
   assert.equal(rememberedText(trooli), 'Remembered: TROOLI LTD lines go to Telephone and Internet.')
 })
 
-test('updating a rule on words alone keeps its bank, or takes the line’s when it was kept for every bank', () => {
+// Controller's ruling on the fix report: Update keeps what the memory matched, its bank too (as final review I1 keeps
+// its payee, words and direction), so an old memory for every bank's lines isn't narrowed to the line's bank.
+test('updating a memory keeps its bank or card, or none for one kept for every bank', () => {
   const card = offer({ bank_account: '1240', bank_name: 'Company Credit Card' })
   const words = view({ payee: '', words: ['interco'], description: 'lines mentioning interco' })
-  assert.equal(updateDraft(words, card, 7, 'correction').bank_account, '1240')
+  assert.equal(updateDraft(words, card, 7, 'correction').bank_account, undefined)   // every bank's, as before
   assert.equal(updateDraft({ ...words, bank_account: '1200' }, card, 7, 'correction').bank_account, '1200')
   assert.equal(updateDraft(view(), card, 7, 'correction').bank_account, undefined)   // a payee's: every bank
 })
@@ -280,4 +282,14 @@ test('a memory people keep coding otherwise says how often, and can be forgotten
                'Stationery, or just this line?')
   assert.equal(forgottenText(bank, 'Bank Charges'),
                'Forgot: BANK → Professional Fees. Its lines go back to how they were read; this line stays on Bank Charges.')
+})
+
+// Controller's ruling on the fix report: Forget this memory on the line asks first, as the row's Forget does.
+test('forgetting a memory from the line asks first, naming it and the lines that go back', () => {
+  assert.equal(forgetFromLineQuestion(view({ description: 'TROOLI', lines: 12 })),
+               'Forget the memory TROOLI → Telephone and Internet? Its 12 lines go back to how they were read.')
+  assert.equal(forgetFromLineQuestion(view({ description: 'TROOLI', lines: 1 })),
+               'Forget the memory TROOLI → Telephone and Internet? Its 1 line goes back to how it was read.')
+  assert.equal(forgetFromLineQuestion(view({ description: 'TROOLI', lines: 0 })),
+               'Forget the memory TROOLI → Telephone and Internet? It codes no other line now.')
 })

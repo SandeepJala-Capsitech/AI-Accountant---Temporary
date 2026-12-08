@@ -358,14 +358,27 @@ def test_a_shop_is_offered_only_words_few_of_its_lines_hold(api):
     assert offer(client, cid, ids["t0"], "7502")["words_choices"] == [["broadband"]]
 
 
-def test_a_name_on_many_kinds_of_line_is_offered_only_words_few_of_its_lines_hold(api):
+def test_a_name_on_many_kinds_of_line_is_offered_the_words_that_tell_its_kinds_apart(api):
+    # Controller's ruling on the fix report: the half rule is for shops only. For "Bank" the word that tells a kind
+    # apart is often one most of its lines hold: "discounting" is on 301 of Green Courier's 391 "Bank" lines.
     client = api()
     cid = add(client)
-    ids = manual(client, cid, line("v", "05-02", "VAT CHARGE ON FEES", "Bank", "2.40", "7901"),
-                 *[line(f"d{n}", f"0{n + 6}-02", "DISCOUNTING CHARGE", "Bank", "40.00", "7901") for n in range(3)])
-    found = offer(client, cid, ids["v"], "7603")
-    assert found["words_choices"] == [["fees"], ["vat"]]   # not "charge": every kind of the bank's lines holds it
-    assert offer(client, cid, ids["d0"], "7901")["words_choices"] == []   # "discounting": 3 of its 4 lines
+    ids = manual(client, cid, line("v", "05-02", "V.A.T. Charge (S)", "Bank", "2.40", "7901"),
+                 line("v2", "05-09", "V.A.T. Charge (S)", "Bank", "2.10", "7901"),
+                 *[line(f"d{n}", f"{n + 6:02d}-02", "Discounting Charge", "Bank", "40.00", "7901") for n in range(5)])
+    found = offer(client, cid, ids["d0"], "7903")
+    assert "Bank is a name on many different kinds of line" in found["refused"]
+    assert found["words_choices"] == [["discounting"]]   # 5 of its 7 lines; not "charge", which all of them hold
+    narrowed = offer(client, cid, ids["d0"], "7903", "discounting")
+    assert (narrowed["refused"], narrowed["lines"]) == (None, 4)
+
+
+def test_hmrc_is_offered_the_word_that_names_the_tax_however_many_of_its_lines_hold_it(api):
+    client = api()
+    cid = add(client)
+    ids = manual(client, cid, *[line(f"p{n}", f"0{n + 5}-19", f"HMRC PAYE 120PA00{n}", "HMRC", "900.00", "9998")
+                                for n in range(3)], line("v", "08-07", "HMRC VAT 4417", "HMRC", "2000.00", "9998"))
+    assert offer(client, cid, ids["p0"], "2210")["words_choices"][0] == ["paye"]   # 3 of HMRC's 4 lines
 
 
 # ─── G2 (in-app test, 8 Dec 2026): the offer said how many lines, not where they come from ───────────────────────

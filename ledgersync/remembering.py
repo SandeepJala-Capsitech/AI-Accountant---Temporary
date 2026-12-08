@@ -100,9 +100,11 @@ def _choices(row: Transaction, rows: Sequence[Transaction], payee: str, account_
     it; all the open-year lines of that direction, for a row with no payee): held by some of them but not all, and not
     the payee's own words, a statement's usual noise ("faster", "payment") or words that say nothing of what was
     bought (matching.CHOICE_NOISE: "www", "gbr", "received"); for a row with no payee, only words a rule on words
-    alone can rest on (memory.KEYWORD_LENGTH or more); for a shop that sells everything or a name on many kinds of
-    line (memory.wide_name: "Bank"), only words at most half its lines hold, since one most of them hold makes what
-    is in effect a memory for the whole payee. At most MAX_CHOICES, each a narrower rule that still codes the row,
+    alone can rest on (memory.KEYWORD_LENGTH or more); for a shop that sells everything, only words at most half its
+    lines hold, since one most of them hold ("digital" of Amazon's) makes what is in effect a memory for the whole
+    shop. Not for HMRC or a name on many kinds of line ("Bank"): there the word that tells a kind apart is often one
+    most of its lines hold ("paye"; "discounting", on 301 of Green Courier's 391 "Bank" lines), and the ranking below
+    puts the words that split its lines first. At most MAX_CHOICES, each a narrower rule that still codes the row,
     those that split the lines by their account first: the fewest held by the payee's other lines on an account
     other than was (the row's account as the app had it, before the person changed it) or account_code (where the
     memory codes them anyway), so a word the lines like this one hold and the lines the app coded elsewhere lack
@@ -124,7 +126,7 @@ def _choices(row: Transaction, rows: Sequence[Transaction], payee: str, account_
         held.update(found)
         if tx is not row and tx.account_code not in settled:
             elsewhere.update(found)
-    most = len(lines) / 2 if payee and memory.wide_name(payee, settings) else len(lines) - 1
+    most = len(lines) / 2 if payee and payees.sells_everything(payee) else len(lines) - 1
     ranked = sorted((w for w, n in held.items() if n <= most), key=lambda w: (elsewhere[w], -held[w], w))
     return [[w] for w in ranked[:MAX_CHOICES]]
 
@@ -287,9 +289,9 @@ def _update(store: MongoStore, client_id: int, row_id: int, account_code: str, w
     account_code, as the pages' Update the memory makes it: it matches what that one matched, its payee, words and
     direction, with the person's own words in place of its words only when they give some; and how many of the
     client's other open-year lines it would recode. Built from the row instead, a narrow memory ("D SMALLMAN
-    mentioning roof") would become a wide one (final review I1). A rule on words alone keeps its bank or card, or,
-    kept for every bank before memories had one, takes the row's, as the pages' Update does. InvalidInput when
-    replaces isn't the memory in use that codes the row, or the memory can't be remembered."""
+    mentioning roof") would become a wide one (final review I1). It keeps its bank or card too, or none: one kept for
+    every bank's lines stays so, as the pages' Update keeps it. InvalidInput when replaces isn't the memory in use
+    that codes the row, or the memory can't be remembered."""
     b = books._books(store, client_id)
     k = _place(b, row_id)
     settings = b.settings
@@ -297,10 +299,9 @@ def _update(store: MongoStore, client_id: int, row_id: int, account_code: str, w
     current = _current(rows[k], rows, settings)
     if current is None or current.id != replaces:
         raise InvalidInput("Only the memory that codes this line can be replaced, and none with that number does.")
-    bank = current.bank_account or (None if current.payee else _bank_of(rows[k], settings))
     draft = MemoryDraft(payee=current.payee, words=words or current.words, direction=current.direction,
                         account_code=account_code, how="chat", made_by="user", from_row=row_id, replaces=replaces,
-                        bank_account=bank)
+                        bank_account=current.bank_account)
     memory.check(draft, settings)
     recoded, _ = _trial(b, settings, rows, draft, keep=k)
     return draft, len(recoded)

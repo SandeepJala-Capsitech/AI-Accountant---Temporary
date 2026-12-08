@@ -2,11 +2,12 @@
 
 import { useEffect, useState, type ReactNode } from 'react'
 import { useClientYear } from '@/components/ClientYearContext'
+import { useConfirm } from '@/components/ConfirmDialog'
 import { ApiError } from '@/lib/api'
 import { forgetMemory, makeMemory, rememberOffer, type MemoryDraft, type RememberOffer, type SavedRow } from '@/lib/clients'
 import {
-  canKeep, contradictionText, draftFrom, forgottenText, linesChoices, overlapText, overriddenOften, promptText, reachText,
-  rememberedText, updateDraft, updatedText,
+  canKeep, contradictionText, draftFrom, forgetFromLineQuestion, forgottenText, linesChoices, overlapText,
+  overriddenOften, promptText, reachText, rememberedText, updateDraft, updatedText,
 } from '@/lib/remember'
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -25,7 +26,7 @@ export interface Asking {
 // everything, a name on many kinds of line, or no payee at all) says why, and offers only a rule on words, which the
 // person picks (none is chosen for them), or nothing. A line a memory codes asks whether to update the memory or
 // change just this line, and, once people have coded its lines otherwise often, says how often and offers to forget
-// it. An account no memory can keep (a bank, Suspense) asks nothing.
+// it, asking first. An account no memory can keep (a bank, Suspense) asks nothing.
 // Shown away from the row (named), it names the line first.
 export default function RememberPrompt({ asking, named = false, done: answered = '', onDone, onClose }: {
   asking: Asking
@@ -35,6 +36,7 @@ export default function RememberPrompt({ asking, named = false, done: answered =
   onClose: () => void
 }) {
   const { client, reload } = useClientYear()
+  const { ask, dialog } = useConfirm()
   const { row, account, how } = asking
   const [first, setFirst] = useState<RememberOffer | null>(null)   // the offer for the payee alone: what can be kept
   const [words, setWords] = useState<string[]>([])                  // the words chosen to narrow the rule
@@ -109,7 +111,7 @@ export default function RememberPrompt({ asking, named = false, done: answered =
 
   const current = first.current
   if (current) {
-    return live(box(<>
+    return <>{live(box(<>
       <span>{contradictionText(current, first.account_name)}</span>
       <span className="issue-actions">
         <button type="button" className="btn btn-small btn-primary" disabled={working}
@@ -120,6 +122,7 @@ export default function RememberPrompt({ asking, named = false, done: answered =
         {overriddenOften(current) && (
           <button type="button" className="btn btn-small" disabled={working}
                   onClick={async () => {
+                    if (!(await ask(forgetFromLineQuestion(current), 'Forget'))) return
                     setForgetting(true)
                     await act(() => forgetMemory(client.id, current.id), forgottenText(current, first.account_name))
                     setForgetting(false)
@@ -128,7 +131,7 @@ export default function RememberPrompt({ asking, named = false, done: answered =
           </button>
         )}
       </span>
-    </>))
+    </>))}{dialog}</>
   }
 
   const choices = first.words_choices
