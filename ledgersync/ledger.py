@@ -11,7 +11,8 @@ from typing import Iterable, Optional
 from weakref import WeakKeyDictionary
 
 from .accounts import (BANK_SLOTS, BY_CODE, CARDS, MAX_OWNERS, OWNER_WORDS, STAFF_EXPENSES, SUSPENSE, AccountType,
-                       Owners, choosable, owner_codes, owner_slots, pays_cards)
+                       Owners, owner_codes, owner_slots, pays_cards)
+from . import memory
 from .checks import ACCEPTABLE, long_date
 from .payees import card_payment
 from .errors import ClientArchived, InvalidInput, NotFound, YearClosed
@@ -71,8 +72,9 @@ def owner_slots_of(client: Client) -> tuple[int, ...]:
 
 
 def _choosable_codes(client: Client) -> set[str]:
-    """The accounts a row of this client can be coded to."""
-    return {a.code for a in choosable(client.business_type, bank_choices(client), owners_of(client))}
+    """The accounts a row of this client can be coded to: memory.choosable_codes from its settings, the one place
+    that says it, so a memory refuses what the row's Edit refuses."""
+    return set(memory.choosable_codes(settings_for(client)))
 
 
 def check_bank_account(client: Client, code: str) -> None:

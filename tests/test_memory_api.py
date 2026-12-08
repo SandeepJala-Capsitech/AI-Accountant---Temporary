@@ -480,3 +480,20 @@ def test_the_offer_says_how_often_people_coded_the_memorys_lines_otherwise(api):
     recode(client, cid, ids["t2"], "7600")
     found = offer(client, cid, ids["t2"], "7600")
     assert (found["current"]["id"], found["current"]["overridden"], found["current"]["lines"]) == (made["id"], 2, 3)
+
+
+
+# ─── Fix round 1 (review of 8 Dec 2026) ──────────────────────────────────────────────────────────────────────────
+
+def test_a_line_with_no_payee_is_offered_the_words_that_tell_its_own_banks_lines_apart(api):
+    # The memory offered for a line with no payee is kept for the line's bank (G4), so its word choices count that
+    # bank's lines only: "longcroft" is on every card line, so it tells none of them apart, whatever the current
+    # account's lines hold.
+    client = api()
+    resp = client.post("/api/clients", json=CARD_CO)
+    cid = resp.json()["id"]
+    card = upload(client, cid, "1240", line("hire", "05-02", "LONGCROFT VAN HIRE", "", "60.00", "7504"),
+                  line("van", "05-09", "LONGCROFT VAN", "", "50.00", "7504"))
+    upload(client, cid, "1200", *[line(f"d{n}", f"0{n + 6}-02", "VAN HIRE DEPOT", "", "80.00", "7700")
+                                  for n in range(3)])
+    assert offer(client, cid, card["hire"], "2330")["words_choices"] == [["hire"]]

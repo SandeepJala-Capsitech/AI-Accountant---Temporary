@@ -395,8 +395,8 @@ def _answer(store: MongoStore, client_id: int, year_start: dt.date, line: dict, 
     answer["answer"] = f"always: {said} ({_way(made.direction)}) -> {made.account_code}"
     report.made.append({"id": made.id, "memory": said, "direction": _way(made.direction),
                         "account": made.account_code, "from": line.get("description"), "date": line["date"],
-                        "offer_lines": offer.lines,
-                        "offer_from": [(a.code, a.lines) for a in (narrowed if words else offer).from_accounts]})
+                        "offer_lines": narrowed.lines,   # the offer it was made from: the narrowed one for words
+                        "offer_from": [(a.code, a.lines) for a in narrowed.from_accounts]})
     return {r.id: r for r in _timed(report.seconds_reloads, books.ledger, store, client_id,
                                     year_start).transactions}
 

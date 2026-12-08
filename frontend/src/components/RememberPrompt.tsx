@@ -6,8 +6,8 @@ import { useConfirm } from '@/components/ConfirmDialog'
 import { ApiError } from '@/lib/api'
 import { forgetMemory, makeMemory, rememberOffer, type MemoryDraft, type RememberOffer, type SavedRow } from '@/lib/clients'
 import {
-  canKeep, contradictionText, draftFrom, forgetFromLineQuestion, forgottenText, linesChoices, overlapText,
-  overriddenOften, promptText, reachText, rememberedText, updateDraft, updatedText,
+  canKeep, contradictionText, draftFrom, forgetFromLineQuestion, forgottenText, linesChoices, offersForget, overlapText,
+  promptText, reachText, rememberedText, updateDraft, updatedText,
 } from '@/lib/remember'
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
@@ -101,7 +101,9 @@ export default function RememberPrompt({ asking, named = false, done: answered =
   // The question and what is said once it is answered are announced; the region is there before either appears.
   const live = (content: ReactNode) => <div aria-live="polite">{content}</div>
   if (done) return live(box(<span>{done}</span>))
-  if (error) {
+  // On the line's question about its memory, an error is said beside the answers, so the person can still choose
+  // one: Forget the memory when Update was refused.
+  if (error && !first?.current) {
     return live(box(<>
       <span className="field-error">{error}</span>
       <span className="issue-actions"><button type="button" className="btn btn-small" onClick={onClose}>Close</button></span>
@@ -113,13 +115,14 @@ export default function RememberPrompt({ asking, named = false, done: answered =
   if (current) {
     return <>{live(box(<>
       <span>{contradictionText(current, first.account_name)}</span>
+      {error && <div className="field-error">{error}</div>}
       <span className="issue-actions">
         <button type="button" className="btn btn-small btn-primary" disabled={working}
                 onClick={() => keep(updateDraft(current, first, row.id, how), updatedText(current, first.account_name))}>
           {working && !forgetting ? 'Saving…' : 'Update the memory'}
         </button>
         <button type="button" className="btn btn-small" disabled={working} onClick={onClose}>Just this line</button>
-        {overriddenOften(current) && (
+        {offersForget(current, !!error) && (
           <button type="button" className="btn btn-small" disabled={working}
                   onClick={async () => {
                     if (!(await ask(forgetFromLineQuestion(current), 'Forget'))) return

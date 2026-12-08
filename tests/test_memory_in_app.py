@@ -85,3 +85,10 @@ def test_always_makes_the_memory_the_page_s_draft_from_makes():
     # A rule on words alone is kept for the line's bank or card, as the page's draftFrom keeps it.
     words = draft_from(offer.model_copy(update={"payee": "", "bank_account": "1240"}), 7, "correction", ["interco"])
     assert (words.payee, words.words, words.bank_account) == ("", ("interco",), "1240")
+
+
+def test_each_memory_made_records_the_lines_its_own_offer_would_recode(mongo_store):
+    # Fix round 1: a memory on words recorded the refused offer's 0, not the narrowed offer it was made from.
+    with no_model():
+        r = run(mongo_store, CLIENT, LINES, slug="test")
+    assert {m["memory"]: m["offer_lines"] for m in r.made} == {"TROOLI": 2, "lines mentioning loan on Current": 1}

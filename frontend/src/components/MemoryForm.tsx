@@ -5,7 +5,7 @@ import { useClientYear } from '@/components/ClientYearContext'
 import { useAccountChoices } from '@/components/useAccountChoices'
 import { accountList } from '@/lib/clientRules'
 import { makeMemory, previewMemory, type MemoryPreview, type MemoryView } from '@/lib/clients'
-import { handDraft, overlapText, previewText } from '@/lib/remember'
+import { handDraft, handPayee, overlapText, previewText } from '@/lib/remember'
 
 const message = (e: unknown) => (e instanceof Error ? e.message : String(e))
 
@@ -21,7 +21,7 @@ export default function MemoryForm({ changing, onSaved, onCancel }: {
 }) {
   const { client } = useClientYear()
   const choices = useAccountChoices(true)
-  const [payee, setPayee] = useState(changing?.payee ? changing.description.split(' mentioning ')[0] : '')
+  const [payee, setPayee] = useState(handPayee(changing))
   const [words, setWords] = useState(changing?.words.join(' ') ?? '')
   const [account, setAccount] = useState(changing?.account_code ?? '')
   const [bank, setBank] = useState(changing?.bank_account ?? '')

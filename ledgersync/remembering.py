@@ -97,7 +97,8 @@ def views(store: MongoStore, client_id: int, year_start: dt.date) -> list[Memory
 def _choices(row: Transaction, rows: Sequence[Transaction], payee: str, account_code: str,
              settings: BusinessSettings, was: Optional[str] = None) -> list[list[str]]:
     """The words of the row that tell its payee's open-year lines of its own direction apart (the memory made takes
-    it; all the open-year lines of that direction, for a row with no payee): held by some of them but not all, and not
+    it; for a row with no payee, all the open-year lines of that direction on the row's bank or card, which the rule
+    on words alone made from it is kept for): held by some of them but not all, and not
     the payee's own words, a statement's usual noise ("faster", "payment") or words that say nothing of what was
     bought (matching.CHOICE_NOISE: "www", "gbr", "received"); for a row with no payee, only words a rule on words
     alone can rest on (memory.KEYWORD_LENGTH or more); for a shop that sells everything, only words at most half its
@@ -116,6 +117,8 @@ def _choices(row: Transaction, rows: Sequence[Transaction], payee: str, account_
         plain = Memory(payee=payee, direction=row.direction, account_code=account_code, how="correction", id=_TRIED,
                        made_at=_NEWEST)
         lines = [tx for tx in lines if memory.matches(plain, tx)]
+    else:   # the rule on words alone is kept for the row's bank or card: only its lines count
+        lines = [tx for tx in lines if _bank_of(tx, settings) == _bank_of(row, settings)]
     told = memory.choice_words(row.description) - set(payee.split()) - matching._IGNORED - matching.CHOICE_NOISE
     own = {w for w in told if payee or len(w) >= memory.KEYWORD_LENGTH}
     held: Counter = Counter()

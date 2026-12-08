@@ -5,7 +5,7 @@ import type { MemoryPreview, MemoryView, RememberOffer } from './clients.ts'
 import {
   accountToRemember, canKeep, contradictionText, directionText, draftFrom, forgetQuestion, handDraft, askingAfter, linesChoices,
   linesText, madeText, memoryHeading, memoryMarks, overlapText, previewQuery, previewText, promptText, rememberedText,
-  forgetFromLineQuestion, forgottenText, overriddenOften, reachText, updateDraft, updatedText,
+  forgetFromLineQuestion, forgottenText, handPayee, offersForget, overriddenOften, reachText, updateDraft, updatedText,
 } from './remember.ts'
 
 const offer = (change: Partial<RememberOffer> = {}): RememberOffer => ({
@@ -281,15 +281,38 @@ test('a memory people keep coding otherwise says how often, and can be forgotten
                'This line is coded from memory (TROOLI LTD → Telephone and Internet). Update the memory to Office ' +
                'Stationery, or just this line?')
   assert.equal(forgottenText(bank, 'Bank Charges'),
-               'Forgot: BANK → Professional Fees. Its lines go back to how they were read; this line stays on Bank Charges.')
+               'Forgot: BANK → Professional Fees. Its lines go back to how the app codes them without it; this line ' +
+               'stays on Bank Charges.')
 })
 
 // Controller's ruling on the fix report: Forget this memory on the line asks first, as the row's Forget does.
 test('forgetting a memory from the line asks first, naming it and the lines that go back', () => {
+  // Not "how they were read": a transfer rule, HMRC or the model may code them (fix round 1).
   assert.equal(forgetFromLineQuestion(view({ description: 'TROOLI', lines: 12 })),
-               'Forget the memory TROOLI → Telephone and Internet? Its 12 lines go back to how they were read.')
+               'Forget the memory TROOLI → Telephone and Internet? Its 12 lines go back to how the app codes them ' +
+               'without it.')
   assert.equal(forgetFromLineQuestion(view({ description: 'TROOLI', lines: 1 })),
-               'Forget the memory TROOLI → Telephone and Internet? Its 1 line goes back to how it was read.')
+               'Forget the memory TROOLI → Telephone and Internet? Its 1 line goes back to how the app codes it ' +
+               'without the memory.')
   assert.equal(forgetFromLineQuestion(view({ description: 'TROOLI', lines: 0 })),
                'Forget the memory TROOLI → Telephone and Internet? It codes no other line now.')
+})
+
+// Fix round 1: a memory kept for one bank is described "TROOLI on Company Credit Card"; the form took its payee from the
+// description, so saving the change made a memory for "trooli on company credit card", which matches nothing.
+test('the form for changing a memory takes its payee, not its description', () => {
+  const card = view({ payee: 'trooli', description: 'TROOLI on Company Credit Card', bank_account: '1240' })
+  assert.equal(handPayee(card), 'TROOLI')
+  assert.equal(handPayee(view({ payee: 'd smallman', words: ['roof'], description: 'D SMALLMAN mentioning roof' })),
+               'D SMALLMAN')
+  assert.equal(handPayee(view({ payee: '', words: ['longcroft'], description: 'lines mentioning longcroft' })), '')
+  assert.equal(handPayee(undefined), '')
+})
+
+// Fix round 1: when Update the memory is refused (an old BANK memory G1 now refuses, one to 2301), Forget is the remedy,
+// so it stays offered beside the error, whatever the count.
+test('a memory that can’t be updated can still be forgotten from the line', () => {
+  assert.equal(offersForget(view({ overridden: 0 }), false), false)
+  assert.equal(offersForget(view({ overridden: 0 }), true), true)
+  assert.equal(offersForget(view({ overridden: 2 }), false), true)
 })

@@ -76,19 +76,25 @@ export const contradictionText = (current: MemoryView, account: string) => {
     : `${memory} Update the memory to ${account}, or just this line?`
 }
 
+// Whether the line's question offers Forget this memory: once people have coded its lines otherwise often, or once
+// Update the memory was refused (an old memory today's rules refuse, like one for "Bank" with no words), which leaves
+// forgetting it as the remedy.
+export const offersForget = (current: MemoryView, updateRefused: boolean) => overriddenOften(current) || updateRefused
+
 // Forget this memory, on a line it codes that a person coded otherwise, asks first, as the row's Forget does: which
-// memory, and how many of its lines (the open years', this one no longer among them) go back to how they were read.
+// memory, and how many of its lines (the open years', this one no longer among them) go back to how the app codes
+// them without it (as read, or as a transfer rule, HMRC's or the model has them).
 export const forgetFromLineQuestion = (current: MemoryView) => {
   const memory = `Forget the memory ${current.description} → ${current.account_name}?`
   if (current.lines === 0) return `${memory} It codes no other line now.`
-  return current.lines === 1 ? `${memory} Its 1 line goes back to how it was read.`
-    : `${memory} Its ${current.lines} lines go back to how they were read.`
+  return current.lines === 1 ? `${memory} Its 1 line goes back to how the app codes it without the memory.`
+    : `${memory} Its ${current.lines} lines go back to how the app codes them without it.`
 }
 
 // What Forget this memory did: the person's change of the line stands.
 export const forgottenText = (current: MemoryView, account: string) =>
-  `Forgot: ${current.description} → ${current.account_name}. Its lines go back to how they were read; ` +
-  `this line stays on ${account}.`
+  `Forgot: ${current.description} → ${current.account_name}. Its lines go back to how the app codes them without ` +
+  `it; this line stays on ${account}.`
 
 // What Always did, said in its place once the memory is kept.
 export const rememberedText = (offer: RememberOffer, words: string[] = []) =>
@@ -119,6 +125,11 @@ export const updateDraft = (current: MemoryView, offer: RememberOffer, rowId: nu
   ({ payee: current.payee, words: [...current.words], direction: current.direction, account_code: offer.account_code,
      how, from_row: rowId, replaces: current.id, ...onBank(current.bank_account) })
 
+
+// The payee field of the form that changes a memory: its payee as the list shows it (upper case), not taken from its
+// description, which can name its words and its bank too ("TROOLI on Company Credit Card"); empty for a rule on words
+// alone, or a new memory.
+export const handPayee = (m?: Pick<MemoryView, 'payee'>) => (m?.payee ? m.payee.toUpperCase() : '')
 
 // A memory made by hand on the list: the payee as typed, the words split on spaces or commas (lower case, the way the
 // server keeps them), in either direction, on any bank or the one chosen. replaces: the memory a change takes the

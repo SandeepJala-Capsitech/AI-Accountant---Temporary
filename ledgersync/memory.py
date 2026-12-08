@@ -235,7 +235,6 @@ GENERIC_NAMES = frozenset({"bank", "transfer", "card", "payment", "payments", "d
                            "faster payment", "bill payment", "online banking", "cash", "cheque", "deposit",
                            "withdrawal", "interest", "charge", "charges", "fee", "fees", "refund", "sundry", "unknown",
                            "other"})
-_GENERIC_KEYS = frozenset(name.replace(" ", "") for name in GENERIC_NAMES)
 _GENERIC_WORDS = frozenset(word for name in GENERIC_NAMES for word in name.split())
 
 
@@ -254,11 +253,16 @@ def _own_banks(settings: Optional[BusinessSettings]) -> frozenset[str]:
 
 
 def many_kinds(payee: Optional[str], settings: Optional[BusinessSettings] = None) -> bool:
-    """Whether the payee's whole name is one the lines of many different kinds carry: a generic banking word or phrase
-    ("Bank", "Transfer", "Direct Debit"), or one of the client's own banks or card providers ("REVOLUT" for a client
-    banking with Revolut Business; "Revolut Ltd" too). The whole name only: "Bank of Scotland Mortgage" is a payee."""
-    key = payee_key(payee).replace(" ", "")
-    return bool(key) and (key in _GENERIC_KEYS or key in _own_banks(settings))
+    """Whether the payee's name is one the lines of many different kinds carry: once its generic banking words are
+    taken out ("bank", "transfer", "card", "fee": GENERIC_NAMES' words), nothing is left ("Bank", "Bank Transfer",
+    "Card Fee") or only one of the client's own banks or card providers ("REVOLUT" for a client banking with Revolut
+    Business, "Revolut Ltd" too, "Tide Bank" for one banking with Tide). A word of its own makes it a payee: "Card
+    Factory", "Bank of Scotland Mortgage", "Lloyds Pharmacy"."""
+    words = payee_key(payee).split()
+    if not words:
+        return False
+    left = "".join(w for w in words if w not in _GENERIC_WORDS)
+    return not left or left in _own_banks(settings)
 
 
 def too_wide(payee: str, settings: Optional[BusinessSettings] = None) -> Optional[str]:
@@ -306,9 +310,10 @@ def check(draft: MemoryDraft, settings: BusinessSettings) -> None:
 
 
 def choosable_codes(settings: BusinessSettings) -> frozenset[str]:
-    """The accounts a row of the client can be coded to: the row's Edit offers these and refuses any other
-    (ledger._choosable_codes, the same call from the client itself: its kind of business, its banks and cards as
-    ledger.bank_choices offers them, none for a client with one account, and its owners)."""
+    """The accounts a row of the client can be coded to, from its settings (ledger.settings_for): its kind of
+    business, its banks and cards as ledger.bank_choices offers them (none for a client with one account, which keeps
+    the chart's usual offer) and its owners. The row's Edit refuses any other (ledger._choosable_codes calls this), and
+    so does a memory (check_account)."""
     banks = settings.bank_accounts if len(settings.bank_accounts) > 1 else ()
     return frozenset(a.code for a in accounts.choosable(settings.business_type, banks,
                                                         tuple((slot, "") for slot in settings.owners)))

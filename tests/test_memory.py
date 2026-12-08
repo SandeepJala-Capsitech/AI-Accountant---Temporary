@@ -324,3 +324,23 @@ def test_a_memory_can_be_kept_only_for_one_of_the_clients_banks():
     memory.check(MemoryDraft(words=("longcroft",), account_code="2330", how="by_hand", bank_account="1240"), CARD)
     with pytest.raises(InvalidInput, match="isn't one of this client's"):
         memory.check(MemoryDraft(words=("longcroft",), account_code="2330", how="by_hand", bank_account="1210"), CARD)
+
+
+
+# ─── Fix round 1 (review of 8 Dec 2026) ──────────────────────────────────────────────────────────────────────────
+
+TIDE = BusinessSettings(business_type="limited_company", bank_accounts=("1200",), bank_names={"1200": "Tide current"})
+
+
+@pytest.mark.parametrize("payee", ["Tide Bank", "TIDE CARD", "Bank Transfer", "Card Fee", "Direct Debit Payment",
+                                   "Faster Payment Transfer"])
+def test_a_name_made_of_generic_words_or_the_bank_and_a_generic_word_is_too_wide(payee):
+    # Mint 2024-25 (which banks with Tide) has 11 lines named "Tide Bank"; Green Courier 17 named "Bank Transfer".
+    assert "many different kinds of line" in memory.too_wide(payee, TIDE)
+    with pytest.raises(InvalidInput, match="many different kinds of line"):
+        memory.check(draft(payee=payee), TIDE)
+
+
+@pytest.mark.parametrize("payee", ["Card Factory", "Bank of Scotland Mortgage", "Lloyds Pharmacy", "Tide Pool Cafe"])
+def test_a_name_with_a_word_of_its_own_beside_a_generic_one_is_an_ordinary_payee(payee):
+    assert memory.too_wide(payee, TIDE) is None
