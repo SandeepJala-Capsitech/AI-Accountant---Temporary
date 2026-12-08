@@ -109,7 +109,9 @@ def _choices(row: Transaction, rows: Sequence[Transaction], payee: str, account_
     those that split the lines by their account first: the fewest held by the payee's other lines on an account
     other than was (the row's account as the app had it, before the person changed it) or account_code (where the
     memory codes them anyway), so a word the lines like this one hold and the lines the app coded elsewhere lack
-    ("rate" of Revolut's conversions, not its fees) comes before one both hold ("gbp"); then those more lines hold."""
+    ("rate" of Revolut's conversions, not its fees) comes before one both hold ("gbp"); then those other lines hold
+    too, fewest first, so the narrower memory errs to asking ("vat" of Green Courier's "V.A.T. Charge" before
+    "charge", which its Bank Charges lines hold); last those only the row holds."""
     kept = memory.Memories(settings)
     lines = [tx for tx in rows if tx.document_type == "statement" and matching.booked_line(tx) and _open(tx, kept)
              and tx.direction == row.direction]
@@ -130,7 +132,7 @@ def _choices(row: Transaction, rows: Sequence[Transaction], payee: str, account_
         if tx is not row and tx.account_code not in settled:
             elsewhere.update(found)
     most = len(lines) / 2 if payee and payees.sells_everything(payee) else len(lines) - 1
-    ranked = sorted((w for w, n in held.items() if n <= most), key=lambda w: (elsewhere[w], -held[w], w))
+    ranked = sorted((w for w, n in held.items() if n <= most), key=lambda w: (elsewhere[w], held[w] < 2, held[w], w))
     return [[w] for w in ranked[:MAX_CHOICES]]
 
 

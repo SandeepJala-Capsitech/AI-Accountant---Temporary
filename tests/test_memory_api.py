@@ -373,6 +373,33 @@ def test_a_name_on_many_kinds_of_line_is_offered_the_words_that_tell_its_kinds_a
     assert (narrowed["refused"], narrowed["lines"]) == (None, 4)
 
 
+def test_of_two_words_that_split_a_payees_lines_alike_the_narrower_comes_first(api):
+    # In-app test (8 Dec 2026): a person moved Green Courier's "V.A.T. Charge (S)" off Bank Charges; every "Bank"
+    # line with "charge" was on Bank Charges too, as the accountant kept them, and "charge" came first because more
+    # lines hold it. A memory on the narrower word errs to asking.
+    client = api()
+    cid = add(client)
+    ids = manual(client, cid, line("s", "05-02", "Service Charge", "Bank", "8.00", "7901"),
+                 line("s2", "05-09", "Service Charge", "Bank", "8.00", "7901"),
+                 *[line(f"d{n}", f"{n + 6:02d}-02", "Discounting Charge", "Bank", "40.00", "7901") for n in range(5)],
+                 line("i", "05-20", "Interest", "Bank", "3.00", "7900"))
+    assert offer(client, cid, ids["s"], "7603")["words_choices"] == [["service"], ["charge"]]
+
+
+def test_a_bank_line_written_v_a_t_is_offered_the_word_vat(api):
+    client = api()
+    cid = add(client)
+    ids = manual(client, cid, line("v", "05-02", "V.A.T. Charge (S)", "Bank", "100.00", "7901"),
+                 line("v2", "05-09", "V.A.T. Charge (S)", "Bank", "100.00", "7901"),
+                 *[line(f"d{n}", f"{n + 6:02d}-02", "Discounting Charge", "Bank", "40.00", "7901") for n in range(5)],
+                 line("i", "05-20", "Interest", "Bank", "3.00", "7900"))
+    found = offer(client, cid, ids["v"], "7603")
+    assert found["words_choices"] == [["vat"], ["charge"]]
+    narrowed = offer(client, cid, ids["v"], "7603", "vat")
+    assert (narrowed["refused"], narrowed["lines"]) == (None, 1)   # the other "V.A.T. Charge", not the charges
+    assert narrowed["from_accounts"] == [{"code": "7901", "name": "Bank Charges", "lines": 1}]
+
+
 def test_hmrc_is_offered_the_word_that_names_the_tax_however_many_of_its_lines_hold_it(api):
     client = api()
     cid = add(client)

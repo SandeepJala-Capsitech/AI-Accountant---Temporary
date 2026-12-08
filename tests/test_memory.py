@@ -70,6 +70,21 @@ def test_the_words_a_person_can_pick():
     assert memory.choice_words("T2 TILING / ref: Longcroft1301") == {"tiling", "ref"}
 
 
+def test_a_short_form_written_with_dots_is_one_word():
+    # In-app test (8 Dec 2026): Green Courier's "V.A.T. Charge (S)" read as "v", "a", "t" and "charge", so the only
+    # word the app could offer to narrow a "Bank" memory was "charge", on 324 of its Bank Charges lines.
+    assert memory.choice_words("V.A.T. Charge (S)") == {"vat", "charge"}
+    assert memory.choice_words("P.A.Y.E 120PA00 / www.hmrc.gov.uk") == {"paye", "www", "hmrc", "gov"}
+    vat = mem(words=("vat",), account="7603")
+    assert memory.matches(vat, line("V.A.T. Charge (S)", "Bank"))
+    assert memory.Index([vat]).pick(line("V.A.T. Charge (S)", "Bank")).id == vat.id
+    assert not memory.matches(vat, line("Discounting Charge", "Bank"))
+    # A payee written with initials still matches a line with no payee that writes them with dots.
+    smith = mem(payee="A J SMITH")
+    assert memory.matches(smith, line("A.J. SMITH ROOFING"))
+    assert memory.Index([smith]).pick(line("A.J. SMITH ROOFING")).id == smith.id
+
+
 SETTINGS = BusinessSettings(business_type="limited_company", bank_accounts=("1200",))
 SOLE_TRADER = BusinessSettings(business_type="sole_trader")
 

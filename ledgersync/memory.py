@@ -29,10 +29,21 @@ def line_tokens(text: Optional[str]) -> tuple[str, ...]:
     return tuple(re.findall(r"[a-z0-9]+", (text or "").lower()))
 
 
+# A short form written with a dot after each letter ("V.A.T.", "P.A.Y.E"): one word, not its letters.
+_DOTTED = re.compile(r"\b[a-z](?:\.[a-z])+\b")
+
+
+def line_words(text: Optional[str]) -> tuple[str, ...]:
+    """The words a memory's words are looked for in: the line's tokens (line_tokens) and each short form written with
+    dots as one word ("V.A.T. Charge" holds "vat"). Whole names are still matched on the tokens alone."""
+    low = (text or "").lower()
+    return line_tokens(low) + tuple(found.replace(".", "") for found in _DOTTED.findall(low))
+
+
 def choice_words(text: Optional[str]) -> frozenset[str]:
     """The words of a line a person can pick to narrow a rule: those of three letters or more with no digit, which
-    leaves out references, dates and amounts."""
-    return frozenset(t for t in line_tokens(text) if len(t) > 2 and not any(c.isdigit() for c in t))
+    leaves out references, dates and amounts; a short form written with dots counts as one ("vat" of "V.A.T.")."""
+    return frozenset(t for t in line_words(text) if len(t) > 2 and not any(c.isdigit() for c in t))
 
 
 def _on(m: Memory, tx: Transaction, default_bank: Optional[str]) -> bool:
@@ -46,9 +57,9 @@ def matches(m: Memory, tx: Transaction, default_bank: Optional[str] = None) -> b
     one (default_bank: the client's default bank, the bank of a line that names none); its payee, if it has one, is
     the line's whole payee (after payee_key: "TROOLI LTD" and "Trooli Limited" are both "trooli"; spacing doesn't
     matter: "mcdonald s" is "MCDONALDS") or, for a line with no payee, a run of whole words of its description; and
-    each of its words starts a word of the description ("longcroft" fits "Longcroft1301", "pay" fits "PAYJUNE"). The
-    whole name, not a word inside it: the learning test on the workbooks showed "tide" catching every "... Tide Card"
-    line, "angel" catching "DEBORAH ANGEL" and initials matching inside other names."""
+    each of its words starts a word of the description ("longcroft" fits "Longcroft1301", "pay" fits "PAYJUNE", "vat"
+    fits "V.A.T.": line_words). The whole name, not a word inside it: the learning test on the workbooks showed "tide"
+    catching every "... Tide Card" line, "angel" catching "DEBORAH ANGEL" and initials matching inside other names."""
     if m.direction is not None and m.direction != tx.direction:
         return False
     if not _on(m, tx, default_bank):
@@ -61,7 +72,10 @@ def matches(m: Memory, tx: Transaction, default_bank: Optional[str] = None) -> b
                 return False
         elif not _in_words(m.payee, tokens):
             return False
-    return all(any(t.startswith(w) for t in tokens) for w in m.words)
+    if not m.words:
+        return True
+    words = line_words(tx.description)
+    return all(any(t.startswith(w) for t in words) for w in m.words)
 
 
 def _starts(tokens: Sequence[str]) -> frozenset[str]:
@@ -141,7 +155,7 @@ class Index:
             found = [m for run in self._runs(tokens) for m in self._by_payee.get(run, ()) if _in_words(m.payee, tokens)]
         starts: frozenset[str] = frozenset()
         if self._by_word or any(m.words for m in found):
-            starts = _starts(tokens)
+            starts = _starts(line_words(tx.description))
             # A rule on words alone can fit only a line one of whose words starts with its longest word.
             keys = (w for w in self._by_word if w in starts) if len(self._by_word) < len(starts) else (
                 w for w in starts if w in self._by_word)
