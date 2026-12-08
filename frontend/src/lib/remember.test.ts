@@ -125,9 +125,11 @@ test('who made a memory, how and when', () => {
 })
 
 test('forgetting asks first, naming the memory when it is known', () => {
+  // Not "how they were read": a transfer rule, HMRC or the model may code them (review round 1).
   assert.equal(forgetQuestion(view()),
-               'Forget TROOLI LTD → Telephone and Internet? The lines it codes go back to how they were read.')
-  assert.equal(forgetQuestion(), 'Forget this memory? The lines it codes go back to how they were read.')
+               'Forget TROOLI LTD → Telephone and Internet? The lines it codes go back to how the app codes them ' +
+               'without it.')
+  assert.equal(forgetQuestion(), 'Forget this memory? The lines it codes go back to how the app codes them without it.')
 })
 
 test('a memory made by hand: trimmed, its words split on spaces and commas, lower case, nothing dropped but empties', () => {

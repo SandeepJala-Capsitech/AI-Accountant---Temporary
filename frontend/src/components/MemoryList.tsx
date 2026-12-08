@@ -31,7 +31,7 @@ export default function MemoryList() {
     return () => { current = false }
   }, [client.id, year.start, ledger])
 
-  // Its lines go back to how they were read once the year is read again.
+  // Its lines go back to how the app codes them without it once the year is read again.
   const forget = async (m: MemoryView) => {
     if (!(await ask(forgetQuestion(m), 'Forget'))) return
     setForgetting(m.id)

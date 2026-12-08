@@ -44,7 +44,7 @@ export default function TransactionsSection() {
     } catch (e) { setError(message(e)) }
     finally { setSaving(s => without(s, rowId)) }
   }
-  // Forget this, on a line the client's memory coded: its lines go back to how they were read.
+  // Forget this, on a line the client's memory coded: its lines go back to how the app codes them without it.
   const forget = async (memoryId: number) => {
     setError('')
     try {

@@ -217,6 +217,8 @@ const HOW: Record<MemoryView['how'], string> = {
 export const madeText = (m: MemoryView) =>
   `${m.made_by === 'user' ? 'You' : m.made_by}, ${HOW[m.how] ?? m.how}, ${longDate(m.made_at.slice(0, 10))}`
 
-// Forget asks first: the memory's lines go back to the model's coding.
+// Forget asks first, on the memory list and on a remembered row: its lines go back to how the app codes them without
+// it (as read, or as a transfer rule, HMRC's or the model has them).
 export const forgetQuestion = (m?: MemoryView) =>
-  `${m ? `Forget ${m.description} → ${m.account_name}?` : 'Forget this memory?'} The lines it codes go back to how they were read.`
+  `${m ? `Forget ${m.description} → ${m.account_name}?` : 'Forget this memory?'} The lines it codes go back to how the ` +
+  'app codes them without it.'
